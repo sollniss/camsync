@@ -53,6 +53,8 @@ type LocalizeResult struct {
 	Cameras  []LocalizedCamera
 	DryRun   bool
 	Evidence int // photos that tell the local zone
+	// ClockWarnings names the cameras localized by a clock known to be off.
+	ClockWarnings []ClockWarning
 }
 
 // LocalizeHandler executes LocalizeCommand. Progress, if set, is called
@@ -79,7 +81,7 @@ func (h LocalizeHandler) Handle(ctx context.Context, cmd LocalizeCommand) (*Loca
 		z, _ := camsync.ParseZoneOffset(cmd.Zone) // validated
 		lopts.Zone = &z
 	}
-	out := &LocalizeResult{DryRun: cmd.DryRun, Evidence: clocks.Timeline.Len()}
+	out := &LocalizeResult{DryRun: cmd.DryRun, Evidence: clocks.Timeline.Len(), ClockWarnings: clockWarnings(cameras)}
 	err = out.runCameras(ctx, cameras, cmd.DryRun,
 		func(e *camsync.ClockEstimate, p *camsync.Photo) (*camsync.Change, error) {
 			return clocks.PlanLocalize(e, p, lopts)

@@ -73,14 +73,19 @@ const (
 
 // Entry is the outcome for one photo.
 type Entry struct {
-	Path    string
-	Action  Action
-	Before  *camsync.Stamp // effective timestamp before the change
-	After   *camsync.Stamp // timestamp written; nil when skipped, failed or not changed
-	Fix     *camsync.Fix   // position written by geotag
-	Sidecar string         // sidecar written, or that would be written
-	Reason  string         // why the photo was skipped or failed
-	Err     error          // the error behind Reason, for errors.Is
+	Path   string
+	Action Action
+	Before *camsync.Stamp // effective timestamp before the change
+	After  *camsync.Stamp // timestamp written; nil when skipped, failed or not changed
+	Fix    *camsync.Fix   // position written by geotag
+	// Replaces is the photo's own location that Fix takes the place of, a
+	// network location that jumps; Removed reports that geotag took an
+	// estimate it no longer supports out of the sidecar.
+	Replaces *camsync.Position
+	Removed  bool
+	Sidecar  string // sidecar written, or that would be written
+	Reason   string // why the photo was skipped or failed
+	Err      error  // the error behind Reason, for errors.Is
 }
 
 // ChangeResult is the outcome of a ShiftCommand or ResetCommand.
@@ -189,7 +194,7 @@ func (out *ChangeResult) run(
 				after := ch.NewOriginal
 				e.After = &after
 			}
-			e.Fix = ch.Fix
+			e.Fix, e.Replaces, e.Removed = ch.Fix, ch.Replaces, ch.Withdrawn
 			out.Written++
 		}
 		out.Entries = append(out.Entries, e)

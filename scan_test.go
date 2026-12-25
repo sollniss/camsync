@@ -565,3 +565,32 @@ func BenchmarkScan(b *testing.B) {
 		})
 	}
 }
+
+func TestCoarseFix(t *testing.T) {
+	for _, c := range []struct {
+		method, herr, alt string
+		want              bool
+	}{
+		{"", "", "", true}, // says nothing: the weaker kind
+		{"GPS", "", "", false},
+		{"gps", "", "0", false},
+		{"NETWORK", "", "120", true},
+		{"CELLID", "5", "", true},
+		{"fused", "", "12.5", false}, // no telling name: accuracy, then altitude
+		{"fused", "", "", true},
+		{"", "10", "", false}, // iPhone: accuracy stated
+		{"", "1500", "35", true},
+		{"", "", "0", true}, // Samsung without a satellite fix
+		{"", "", "1058", false},
+	} {
+		tags := exif.Tags{}
+		for tag, v := range map[uint16]string{exif.TagGPSProcessingMethod: c.method, exif.TagGPSHPositioningError: c.herr, exif.TagGPSAltitude: c.alt} {
+			if v != "" {
+				tags[tag] = v
+			}
+		}
+		if got := coarseFix(tags); got != c.want {
+			t.Errorf("method %q, error %q, altitude %q: coarse = %v", c.method, c.herr, c.alt, got)
+		}
+	}
+}

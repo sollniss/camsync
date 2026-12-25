@@ -22,7 +22,12 @@ type GeotagCommand struct {
 	Tracks []string
 	// Track sets how far the evidence reaches; zero values select the
 	// defaults.
-	Track  camsync.TrackOptions
+	Track camsync.TrackOptions
+	// Prune removes the estimates of earlier runs that the evidence no
+	// longer supports. Without it they are reported and left in place, so
+	// that a run without the tracks or settings of an earlier one does not
+	// cost the estimates only those could give.
+	Prune  bool
 	DryRun bool
 }
 
@@ -34,7 +39,7 @@ func (c GeotagCommand) check() error {
 	if err := c.validate(); err != nil {
 		return err
 	}
-	if c.Track.MaxGap < 0 || c.Track.MaxBridge < 0 || c.Track.BridgeDistance < 0 || c.Track.MaxDistance < 0 {
+	if c.Track.MaxGap < 0 || c.Track.MaxBridge < 0 || c.Track.BridgeDistance < 0 || c.Track.MaxDistance < 0 || c.Track.MaxSpeed < 0 {
 		return errors.New("track settings must not be negative")
 	}
 	for _, t := range c.Tracks {
@@ -54,6 +59,9 @@ type GeotaggedCamera struct {
 	MedianGap    time.Duration // median reach of the positions written
 	MaxGap       time.Duration // largest reach of the positions written
 	MaxDistance  float64       // metres: the furthest apart two observations an interpolation lies between are
+	Replaced     int           // jumping locations of its own that an estimate took the place of, counted in Written
+	Removed      int           // estimates no longer supported and taken out, counted in Written
+	Stale        int           // estimates no longer supported and left in place, counted in Skipped
 }
 
 // GeotagResult is the outcome of a GeotagCommand. Unchanged counts the
@@ -62,9 +70,18 @@ type GeotagResult struct {
 	Totals
 	Cameras     []GeotaggedCamera
 	DryRun      bool
-	Evidence    int // located photos the positions come from
+	Evidence    int // located photos the positions come from, Jumps included
 	TrackPoints int // points of the GPS tracks given
 	Located     int // photos with a measured position, counted in Skipped
+	// Jumps counts the located photos that are no evidence because their
+	// network location jumps away from the photos around it. Replaced,
+	// Removed and Stale sum the cameras' counts.
+	Jumps    int
+	Replaced int
+	Removed  int
+	Stale    int
+	// ClockWarnings names the cameras placed by a clock known to be off.
+	ClockWarnings []ClockWarning
 }
 
 // GeotagHandler executes GeotagCommand. Progress, if set, is called after
@@ -75,8 +92,9 @@ type GeotagHandler struct {
 
 // Handle reads the GPS tracks, estimates the clocks, builds the track of
 // located photos and writes a position for every photo of the selected
-// cameras that the evidence reaches. See LocalizeHandler.Handle for the
-// error semantics.
+// cameras that the evidence reaches. A located photo whose network location
+// jumps is no evidence and gets an estimate itself. See
+// LocalizeHandler.Handle for the error semantics.
 func (h GeotagHandler) Handle(ctx context.Context, cmd GeotagCommand) (*GeotagResult, error) {
 	if err := cmd.Validate(); err != nil {
 		return nil, err
@@ -94,22 +112,34 @@ func (h GeotagHandler) Handle(ctx context.Context, cmd GeotagCommand) (*GeotagRe
 		return nil, err
 	}
 	track := clocks.Track()
-	out := &GeotagResult{DryRun: cmd.DryRun, Evidence: track.Len()}
+	out := &GeotagResult{DryRun: cmd.DryRun, Evidence: track.Len(), ClockWarnings: clockWarnings(cameras)}
 	for _, p := range gpx {
 		track.Add(p)
 	}
 	out.TrackPoints = track.Len() - out.Evidence
+	out.Jumps = track.Jumps(cmd.Track)
 	err = out.runCameras(ctx, cameras, cmd.DryRun,
 		func(e *camsync.ClockEstimate, p *camsync.Photo) (*camsync.Change, error) {
-			return clocks.PlanGeotag(e, p, track, cmd.Track)
+			ch, err := clocks.PlanGeotag(e, p, track, cmd.Track)
+			if cmd.Prune && errors.Is(err, camsync.ErrStaleEstimate) {
+				return camsync.PlanUngeotag(p)
+			}
+			return ch, err
 		},
 		h.Progress,
 		func(e *camsync.ClockEstimate, res ChangeResult) {
 			cam := GeotaggedCamera{ChangeResult: res, ClockZone: e.ClockZone}
 			var gaps []time.Duration
 			for _, entry := range res.Entries {
-				if errors.Is(entry.Err, camsync.ErrHasPosition) {
+				switch {
+				case errors.Is(entry.Err, camsync.ErrHasPosition):
 					cam.Located++
+				case errors.Is(entry.Err, camsync.ErrStaleEstimate):
+					cam.Stale++
+				case entry.Removed:
+					cam.Removed++
+				case entry.Replaces != nil:
+					cam.Replaced++
 				}
 				if entry.Fix == nil {
 					continue
@@ -125,6 +155,9 @@ func (h GeotagHandler) Handle(ctx context.Context, cmd GeotagCommand) (*GeotagRe
 				cam.MedianGap, cam.MaxGap = gaps[len(gaps)/2], gaps[len(gaps)-1]
 			}
 			out.Located += cam.Located
+			out.Replaced += cam.Replaced
+			out.Removed += cam.Removed
+			out.Stale += cam.Stale
 			out.Cameras = append(out.Cameras, cam)
 		})
 	return out, err

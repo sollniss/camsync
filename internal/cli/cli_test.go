@@ -808,3 +808,179 @@ func TestOrganizeReportPlanAndApply(t *testing.T) {
 		t.Errorf("--undo with --apply: %d", code)
 	}
 }
+
+// jumpDir writes a phone standing still whose network locations jump 22 km
+// away once, and a camera on Japan time photographing right after the jump.
+func jumpDir(t *testing.T) string {
+	t.Helper()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	dir := t.TempDir()
+	start := time.Date(2018, 8, 28, 14, 0, 0, 0, time.UTC)
+	for i, lat := range []float64{47.555, 47.555, 47.755, 47.5552, 47.5552} {
+		utc := start.Add(time.Duration(i*2) * time.Minute)
+		mustWrite(t, filepath.Join(dir, fmt.Sprintf("IMG_%d.JPG", i)), testimg.JPEG(testimg.BuildTIFF(binary.LittleEndian,
+			[]testimg.Entry{testimg.ASCII(exif.TagMake, "HTC"), testimg.ASCII(exif.TagModel, "HTC Desire 500"),
+				testimg.GPSFix(binary.LittleEndian, utc.Format("2006:01:02"), utc.Hour(), utc.Minute(), 0, lat, 10.75, testimg.GPSQuality{Method: "NETWORK"})},
+			[]testimg.Entry{testimg.ASCII(exif.TagDateTimeOriginal, utc.Add(2*time.Hour).Format("2006:01:02 15:04:05"))})))
+	}
+	wall := start.Add(5*time.Minute + 9*time.Hour).Format("2006:01:02 15:04:05")
+	mustWrite(t, filepath.Join(dir, "CAN_1.JPG"), testimg.JPEG(testimg.BuildTIFF(binary.LittleEndian,
+		[]testimg.Entry{testimg.ASCII(exif.TagMake, "Canon"), testimg.ASCII(exif.TagModel, "Canon PowerShot G9 X")},
+		[]testimg.Entry{testimg.ASCII(exif.TagDateTimeOriginal, wall), testimg.ASCII(exif.TagOffsetTimeOriginal, "+09:00")})))
+	return dir
+}
+
+func TestGeotagJumps(t *testing.T) {
+	dir := jumpDir(t)
+	code, out, errOut := run(t, "geotag", "-n", dir)
+	if code != 0 || errOut != "" {
+		t.Fatalf("code %d, stderr %q\n%s", code, errOut, out)
+	}
+	for _, want := range []string{
+		"Canon PowerShot G9 X  1      0        1        1             0        3m          3m       22m",
+		"HTC Desire 500        5      4        1        1             4        2m          2m       22m",
+		"HTC Desire 500: 1 has a location that jumps, replaced by an estimate",
+		"HTC Desire 500: 4 has a location\n",
+		"dry run: 2 sidecars written (2 new), 4 skipped (4 located, 0 already geotagged), 0 failed; positions from 5 located photos (1 left out, their location jumps)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("dry run lacks %q:\n%s", want, out)
+		}
+	}
+	// A limit nothing exceeds believes every location.
+	code, out, _ = run(t, "geotag", "-n", "--max-speed", "1000000km/h", dir)
+	if code != 0 || !strings.Contains(out, "HTC Desire 500: 5 has a location\n") || !strings.Contains(out, "positions from 5 located photos\n") || !strings.Contains(out, "22.2km") {
+		t.Errorf("--max-speed: %d\n%s", code, out)
+	}
+
+	code, out, _ = run(t, "geotag", "-n", "-o", "json", dir)
+	var v struct {
+		Jumps, Replaced, Removed, Stale, Located int
+		Cameras                                  []struct {
+			Replaced, Removed, Stale int
+			Entries                  []struct {
+				Action   string
+				Removed  bool
+				Replaces *struct{ Lat, Lon float64 }
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &v); code != 0 || err != nil {
+		t.Fatalf("%d %v\n%s", code, err, out)
+	}
+	if v.Jumps != 1 || v.Replaced != 1 || v.Located != 4 || v.Cameras[1].Replaced != 1 || v.Cameras[0].Entries[0].Replaces != nil {
+		t.Errorf("json = %+v", v)
+	}
+	if e := v.Cameras[1].Entries[2]; e.Action != "create" || e.Replaces == nil || e.Replaces.Lat != 47.755 || e.Replaces.Lon != 10.75 {
+		t.Errorf("jump entry = %+v", e)
+	}
+
+	// The estimate goes into the sidecar, hides the jump and is stable.
+	code, out, _ = run(t, "geotag", "-v", dir)
+	if code != 0 || !strings.Contains(out, "create  "+filepath.Join(dir, "IMG_2.JPG")+": 47.5551000, 10.7500000 (between IMG_1.JPG and IMG_3.JPG, 2m, 22m apart), replacing its own location 22.2km away  (IMG_2.JPG.xmp)") ||
+		!strings.Contains(out, "create  "+filepath.Join(dir, "CAN_1.JPG")+": 47.5551500, 10.7500000 (between IMG_1.JPG and IMG_3.JPG, 3m, 22m apart)  (CAN_1.JPG.xmp)") {
+		t.Errorf("geotag: %d\n%s", code, out)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "IMG_2.JPG.xmp"))
+	if f, _ := xmp.Read(data); f[xmp.GPSLatitude] != "47,33.306000N" || f[xmp.GPSProcessingMethod] != "camsync" {
+		t.Errorf("sidecar = %v", f)
+	}
+	code, out, _ = run(t, "geotag", dir)
+	if code != 0 || !strings.Contains(out, "0 sidecars written (0 new), 6 skipped (4 located, 2 already geotagged), 0 failed; positions from 4 located photos\n") {
+		t.Errorf("second run: %d\n%s", code, out)
+	}
+	// Reset brings the image's own location back.
+	if code, out, _ := run(t, "reset", "-c", "htc", dir); code != 0 {
+		t.Fatal(out)
+	}
+	code, out, _ = run(t, "geotag", "-c", "htc", dir)
+	if code != 0 || !strings.Contains(out, "1 sidecars written (0 new)") || !strings.Contains(out, "(1 left out, their location jumps)") {
+		t.Errorf("after reset: %d\n%s", code, out)
+	}
+
+	// Without the phone nothing supports the camera's estimate: it is
+	// reported, and only removed on request.
+	for i := range 5 {
+		for _, name := range []string{"IMG_%d.JPG", "IMG_%d.JPG.xmp"} {
+			_ = os.Remove(filepath.Join(dir, fmt.Sprintf(name, i)))
+		}
+	}
+	code, out, _ = run(t, "geotag", dir)
+	if code != 0 || !strings.Contains(out, "Canon PowerShot G9 X: 1 estimate no longer supported: no located photo within 15m; remove it with --prune") ||
+		!strings.Contains(out, "0 sidecars written (0 new), 1 skipped (0 located, 0 already geotagged, 1 no longer supported), 0 failed") {
+		t.Errorf("stale: %d\n%s", code, out)
+	}
+	code, out, _ = run(t, "geotag", "--prune", "-n", "-o", "json", dir)
+	if err := json.Unmarshal([]byte(out), &v); code != 0 || err != nil {
+		t.Fatalf("%d %v\n%s", code, err, out)
+	}
+	if e := v.Cameras[0].Entries[0]; v.Removed != 1 || v.Stale != 0 || v.Cameras[0].Removed != 1 || e.Action != "update" || !e.Removed {
+		t.Errorf("prune json = %+v", v)
+	}
+	code, out, _ = run(t, "geotag", "--prune", dir)
+	if code != 0 || !strings.Contains(out, "Canon PowerShot G9 X  1      0        1        0             0        -           -        -") ||
+		!strings.Contains(out, "Canon PowerShot G9 X: 1 estimate no longer supported, removed") || !strings.Contains(out, "1 sidecars written (0 new), 0 skipped") {
+		t.Errorf("prune: %d\n%s", code, out)
+	}
+	data, _ = os.ReadFile(filepath.Join(dir, "CAN_1.JPG.xmp"))
+	if f, _ := xmp.Read(data); f[xmp.GPSLatitude] != "" || f[xmp.GPSLongitude] != "" || f[xmp.GPSProcessingMethod] != "" || f[xmp.Model] != "Canon PowerShot G9 X" {
+		t.Errorf("after prune: %v\n%s", f, data)
+	}
+	code, out, _ = run(t, "geotag", "--prune", "-v", dir)
+	if code != 0 || !strings.Contains(out, "skip    "+filepath.Join(dir, "CAN_1.JPG")+": no located photo within 15m\n") {
+		t.Errorf("after prune: %d\n%s", code, out)
+	}
+
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"geotag", "--max-speed", "fast", dir}, `invalid speed "fast"`},
+		{[]string{"geotag", "--max-speed", "0", dir}, "--max-speed must be positive"},
+	} {
+		if code, _, errOut := run(t, c.args...); code != ExitUsage || !strings.Contains(errOut, c.want) {
+			t.Errorf("%v: code %d, stderr %q", c.args, code, errOut)
+		}
+	}
+}
+
+func TestClockWarning(t *testing.T) {
+	dir := tripDir(t)
+	warning := "\nwarning: the clock of Canon EOS R5 runs 10m4s behind (estimated with high confidence), and its photos are placed by the clock as it is. To correct it first:\n" +
+		"  camsync shift --camera 'Canon EOS R5' --by +10m4s " + shellQuote(dir) + "\n"
+	for _, cmd := range []string{"localize", "geotag"} {
+		code, out, errOut := run(t, cmd, "-n", dir)
+		if code != 0 || errOut != "" || !strings.HasSuffix(out, warning) {
+			t.Errorf("%s: code %d, stderr %q\n%s", cmd, code, errOut, out)
+		}
+		code, out, _ = run(t, cmd, "-n", "-o", "json", dir)
+		var v struct {
+			ClockWarnings []struct{ Camera, Shift, Basis, Confidence string }
+		}
+		if err := json.Unmarshal([]byte(out), &v); code != 0 || err != nil {
+			t.Fatalf("%s: %d %v\n%s", cmd, code, err, out)
+		}
+		if len(v.ClockWarnings) != 1 || v.ClockWarnings[0].Camera != "Canon EOS R5" || v.ClockWarnings[0].Shift != "+10m4s" ||
+			v.ClockWarnings[0].Basis != "activity" || v.ClockWarnings[0].Confidence != "high" {
+			t.Errorf("%s json = %+v", cmd, v)
+		}
+		// A camera left out of the run is not warned about.
+		if code, out, _ := run(t, cmd, "-n", "-c", "iphone", dir); code != 0 || strings.Contains(out, "warning") {
+			t.Errorf("%s -c iphone: %d\n%s", cmd, code, out)
+		}
+	}
+
+	// Once the clock is corrected the warning is gone.
+	if code, out, _ := run(t, "shift", "--camera", "Canon EOS R5", "--by", "+10m4s", dir); code != 0 {
+		t.Fatal(out)
+	}
+	for _, cmd := range []string{"localize", "geotag"} {
+		if code, out, _ := run(t, cmd, "-n", dir); code != 0 || strings.Contains(out, "warning") {
+			t.Errorf("%s after shift: %d\n%s", cmd, code, out)
+		}
+	}
+	// Clocks that agree, or are only known roughly, raise none.
+	if code, out, _ := run(t, "geotag", "-n", geoDir(t)); code != 0 || strings.Contains(out, "warning") {
+		t.Errorf("geoDir: %d\n%s", code, out)
+	}
+}

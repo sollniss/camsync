@@ -271,3 +271,27 @@ func TestOrientation(t *testing.T) {
 		t.Error("orientation 9 kept")
 	}
 }
+
+func TestGPSQuality(t *testing.T) {
+	for _, c := range []struct {
+		q                 testimg.GPSQuality
+		alt, method, herr string
+	}{
+		{testimg.GPSQuality{}, "", "", ""},
+		{testimg.GPSQuality{Altitude: 1058}, "1058", "", ""},
+		{testimg.GPSQuality{ZeroAltitude: true, Method: "NETWORK"}, "0", "NETWORK", ""},
+		{testimg.GPSQuality{Altitude: 772.4, Method: "GPS", Error: 12.5}, "772.4", "GPS", "12.5"},
+	} {
+		for _, bo := range []binary.ByteOrder{binary.LittleEndian, binary.BigEndian} {
+			ifd := append([]testimg.Entry{testimg.GPSFix(bo, "2017:08:10", 9, 0, 0, 54.425, 13.435, c.q)}, ifd0...)
+			tags, _, err := exif.ReadFile(writeTemp(t, "fix.jpg", testimg.JPEG(testimg.BuildTIFF(bo, ifd, exifIFD))))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tags[exif.TagGPSAltitude] != c.alt || tags[exif.TagGPSProcessingMethod] != c.method || tags[exif.TagGPSHPositioningError] != c.herr ||
+				tags[exif.TagGPSLatitude] != "54.4250000" || tags[exif.TagGPSTimeStamp] != "09:00:00" || tags[exif.TagGPSDateStamp] != "2017:08:10" {
+				t.Errorf("%+v: tags = %v", c.q, tags)
+			}
+		}
+	}
+}

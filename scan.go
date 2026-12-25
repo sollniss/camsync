@@ -135,6 +135,12 @@ type Photo struct {
 	// wrote to the sidecar (see PlanGeotag) rather than a measured one.
 	Position          *Position
 	PositionEstimated bool
+	// PositionCoarse marks a position the image itself tells was not fixed
+	// by satellite: a network location, worked out from cell towers or Wi-Fi.
+	// Such a position is usually right to within a street or two, but can be
+	// kilometres off, so it gives way when the photos around it disagree (see
+	// TrackOptions.MaxSpeed). A position from a sidecar is never coarse.
+	PositionCoarse bool
 
 	Sidecar       string // existing sidecar path, "" if none
 	SidecarTarget string // where a sidecar will be written
@@ -236,6 +242,7 @@ func loadPhoto(path, target, sidecar string) *Photo {
 	}
 	if pos, ok := parseDecimalPosition(tags[exif.TagGPSLatitude], tags[exif.TagGPSLongitude]); ok {
 		p.Position = &pos
+		p.PositionCoarse = coarseFix(tags)
 	}
 	// Some apps, such as SODA, blank the EXIF values and record the date
 	// only in the XMP packet or the IPTC block embedded in the image. They
@@ -289,6 +296,7 @@ func loadPhoto(path, target, sidecar string) *Photo {
 		if pos, ok := ParseXMPPosition(fields[xmp.GPSLatitude], fields[xmp.GPSLongitude]); ok {
 			p.Position = &pos
 			p.PositionEstimated = strings.TrimSpace(fields[xmp.GPSProcessingMethod]) == GeotagMethod
+			p.PositionCoarse = false // someone placed it, whatever the image says
 		}
 	}
 	p.Camera = CameraName(p.Make, p.Model)
@@ -296,6 +304,34 @@ func loadPhoto(path, target, sidecar string) *Photo {
 		p.Camera = app
 	}
 	return p
+}
+
+// coarseError is the horizontal error, in metres, beyond which a position
+// that states its accuracy counts as a network location. Satellite fixes are
+// good to a few metres, Wi-Fi to the size of a building; cell towers start
+// at several hundred.
+const coarseError = 100
+
+// coarseFix reports whether the GPS tags of an image describe a network
+// location rather than a satellite fix (see Photo.PositionCoarse). Phones
+// tell in different ways. Many Android phones name the location provider in
+// GPSProcessingMethod. iPhones record how far off the position may be.
+// Others, Samsung's among them, say nothing but leave the altitude out or at
+// zero, which a network location does not have, while a satellite fix
+// practically always does. A position that tells nothing at all is taken
+// for the weaker kind.
+func coarseFix(t exif.Tags) bool {
+	switch strings.ToUpper(t[exif.TagGPSProcessingMethod]) {
+	case "GPS":
+		return false
+	case "NETWORK", "CELLID", "WLAN":
+		return true
+	}
+	if v, err := strconv.ParseFloat(t[exif.TagGPSHPositioningError], 64); err == nil {
+		return v > coarseError
+	}
+	alt, err := strconv.ParseFloat(t[exif.TagGPSAltitude], 64)
+	return err != nil || alt == 0
 }
 
 // stampsFromXMP derives the timestamps from XMP properties, the original

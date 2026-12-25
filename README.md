@@ -22,7 +22,7 @@ camsync list     [DIR] [-v] [-r] [-o table|json]
 camsync suggest  [DIR] [--reference NAME]... [--clock-zone NAME=ZONE]... [--max-offset DURATION]
 camsync shift    [DIR] --camera NAME [--by DURATION] [--timezone OFFSET] [--dry-run]
 camsync localize [DIR] [--camera NAME] [--zone OFFSET] [--zone-gap DURATION] [--clock-zone NAME=ZONE]... [--dry-run] [-v]
-camsync geotag   [DIR] [--camera NAME] [--gpx FILE]... [--max-gap DURATION] [--max-bridge DURATION] [--max-distance METRES] [--dry-run] [-v]
+camsync geotag   [DIR] [--camera NAME] [--gpx FILE]... [--max-gap DURATION] [--max-bridge DURATION] [--max-distance METRES] [--max-speed SPEED] [--prune] [--dry-run] [-v]
 camsync reset    [DIR] --camera NAME [--dry-run]
 camsync organize [DIR] [--open] [--listen ADDR] [--tiles URL|none] [--gap DURATION] [--jump DISTANCE] [--home LAT,LON] [--inbox DIR]... [--layout auto|trips|periods] [--plan FILE] [--apply FILE] [--undo] [--dry-run] [-v]
 ```
@@ -164,6 +164,9 @@ The moment each photo was taken comes from its camera's clock zone, as shown
 by `suggest`; check it there first and fix a guess with `--clock-zone`.
 Guesses with low confidence are not used. Run `shift` for clock errors before
 `localize`, since the local zone is looked up at the moment the clock says.
+`localize` and `geotag` warn when a camera's clock is known with high
+confidence to be two minutes or more off, and print the `shift` command that
+corrects it.
 
 `--camera` limits the rewrite to one camera; all cameras still provide
 evidence. `-v` lists every photo. Photos already in local time are left
@@ -211,17 +214,43 @@ densely than located photos can: `--gpx track.gpx`, repeated for several
 files, adds its points as evidence under the same rules, so most photos
 land within seconds of a track point.
 
+A phone without a satellite fix records the location of a cell tower or
+Wi-Fi network instead, which can be kilometres off. Such a network location
+is recognised by what the image says about it: the positioning method
+(`NETWORK`, `CELLID`, `WLAN`); without one, an error above 100 m; without
+either, a missing or zero altitude. A location from a sidecar is never taken
+for one. A network location the path jumps to and back from, more than
+1 km away and faster than `--max-speed` (default 150km/h) allows, is left
+out of the evidence, and the photo itself gets an estimate from the
+locations around it, as if it had none:
+
+```
+create  IMG_2.JPG: 47.5551000, 10.7500000 (between IMG_1.JPG and IMG_3.JPG, 2m, 22m apart), replacing its own location 22.2km away  (IMG_2.JPG.xmp)
+```
+
+The estimate goes into the sidecar and the image keeps what it recorded, so
+`reset` brings the jump back. A jump with nothing else in reach is kept.
+Where a path is too fast between two locations without coming back, nobody
+can tell which end is wrong: nothing is estimated in between, and only a
+satellite fix among the two is copied to the photos next to it. Two
+satellite fixes are believed at any speed, as are track points, and so is
+a hop that took as long as a flight over that distance does. Raise
+`--max-speed` for photos taken on a fast train.
+
 A located photo's moment is its GPS time; every other photo's moment comes
 from its camera's clock and clock zone, as for `localize`. Run `suggest` and
 `shift` first, since a clock that is ten minutes off puts photos ten minutes
-of walking away.
+of walking away; `geotag` warns about such a clock like `localize` does.
 
 Positions are written as `exif:GPSLatitude` and `exif:GPSLongitude` with
 `exif:GPSProcessingMethod` set to `camsync`. Photos with a location of their
-own, from the image or from a sidecar written by another tool, are never
-touched, and estimates are never used to place other photos. Running
-`geotag` again updates estimates when the evidence changed, and `reset`
-removes them while keeping locations from anywhere else.
+own, from the image or from a sidecar written by another tool, are left
+alone unless that location is a jump, and estimates are never used to place
+other photos. Running `geotag` again updates estimates when the evidence
+changed. An estimate the evidence no longer supports, because the photos it
+came from are gone or their locations turned out to jump, is reported and
+kept; `--prune` removes it. `reset` removes all estimates while keeping
+locations from anywhere else.
 
 ### Organizing a library
 

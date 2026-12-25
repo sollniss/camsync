@@ -68,3 +68,16 @@ func TestParsePosition(t *testing.T) {
 		}
 	}
 }
+
+func TestParseSpeed(t *testing.T) {
+	for in, want := range map[string]float64{"150": 150, "150km/h": 150, " 80 KMH ": 80, "62.5 km/h": 62.5, "0": 0} {
+		if got, err := ParseSpeed(in); err != nil || got != want {
+			t.Errorf("ParseSpeed(%q) = %v, %v", in, got, err)
+		}
+	}
+	for _, in := range []string{"", "fast", "-5", "150mph", "NaN"} {
+		if got, err := ParseSpeed(in); err == nil {
+			t.Errorf("ParseSpeed(%q) = %v, want an error", in, got)
+		}
+	}
+}

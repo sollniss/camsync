@@ -20,6 +20,12 @@ type Change struct {
 	NewOriginal Stamp
 	// Fix is the position written by a geotag change.
 	Fix *Fix
+	// Replaces is the photo's own location that Fix takes the place of: a
+	// network location that jumps (see PlanGeotag). It is nil otherwise.
+	Replaces *Position
+	// Withdrawn marks a change that takes an estimated position out of the
+	// sidecar again (see PlanUngeotag).
+	Withdrawn bool
 }
 
 // Shift describes how to move a photo's timestamps.

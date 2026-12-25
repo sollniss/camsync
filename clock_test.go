@@ -389,3 +389,23 @@ func TestEstimateClocksDetectsClockChange(t *testing.T) {
 		t.Errorf("one day = %+v", e)
 	}
 }
+
+func TestClockOff(t *testing.T) {
+	for _, c := range []struct {
+		e    ClockEstimate
+		want bool
+	}{
+		{ClockEstimate{}, false},
+		{ClockEstimate{Found: true, Basis: BasisActivity, Confidence: ConfidenceHigh, Offset: 119 * time.Second}, false},
+		{ClockEstimate{Found: true, Basis: BasisActivity, Confidence: ConfidenceHigh, Offset: 2 * time.Minute}, true},
+		{ClockEstimate{Found: true, Basis: BasisActivity, Confidence: ConfidenceHigh, Offset: -3 * time.Minute}, true},
+		{ClockEstimate{Found: true, Basis: BasisActivity, Confidence: ConfidenceMedium, Offset: 10 * time.Minute}, false},
+		{ClockEstimate{Found: true, Basis: BasisGPS, Confidence: ConfidenceHigh, Offset: -61 * time.Second}, true},
+		{ClockEstimate{Found: true, Basis: BasisGPS, Confidence: ConfidenceHigh, Offset: 30 * time.Second}, false},
+		{ClockEstimate{Found: true, Basis: BasisGPS, Confidence: ConfidenceMedium, Offset: time.Hour}, false},
+	} {
+		if got := c.e.ClockOff(); got != c.want {
+			t.Errorf("%+v: ClockOff = %v", c.e, got)
+		}
+	}
+}

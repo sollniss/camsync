@@ -75,13 +75,22 @@ func listView(res *app.ListResult) listJSON {
 }
 
 type entryView struct {
-	Path    string         `json:"path"`
-	Action  app.Action     `json:"action"`
-	Before  *camsync.Stamp `json:"before"`
-	After   *camsync.Stamp `json:"after"`
-	Fix     *fixView       `json:"position,omitempty"`
-	Sidecar string         `json:"sidecar"`
-	Reason  string         `json:"reason,omitempty"`
+	Path   string         `json:"path"`
+	Action app.Action     `json:"action"`
+	Before *camsync.Stamp `json:"before"`
+	After  *camsync.Stamp `json:"after"`
+	Fix    *fixView       `json:"position,omitempty"`
+	// Replaces is the photo's own location that the position takes the
+	// place of; Removed says an estimated position was taken out.
+	Replaces *positionView `json:"replaces,omitempty"`
+	Removed  bool          `json:"removed,omitempty"`
+	Sidecar  string        `json:"sidecar"`
+	Reason   string        `json:"reason,omitempty"`
+}
+
+type positionView struct {
+	Lat float64 `json:"lat"`
+	Lon float64 `json:"lon"`
 }
 
 type fixView struct {
@@ -95,7 +104,10 @@ type fixView struct {
 }
 
 func entryJSON(e app.Entry) entryView {
-	v := entryView{Path: e.Path, Action: e.Action, Before: e.Before, After: e.After, Sidecar: e.Sidecar, Reason: e.Reason}
+	v := entryView{Path: e.Path, Action: e.Action, Before: e.Before, After: e.After, Removed: e.Removed, Sidecar: e.Sidecar, Reason: e.Reason}
+	if r := e.Replaces; r != nil {
+		v.Replaces = &positionView{Lat: r.Lat, Lon: r.Lon}
+	}
 	if f := e.Fix; f != nil {
 		v.Fix = &fixView{Lat: f.Lat, Lon: f.Lon, Gap: camsync.FormatSpan(f.Gap), Interpolated: f.Interpolated, Distance: math.Round(f.Distance), From: f.From, To: f.To}
 	}
@@ -185,11 +197,17 @@ func printEntry(w io.Writer, e app.Entry) {
 	case app.ActionFail:
 		fmt.Fprintf(w, "FAILED  %s: %s\n", e.Path, reasonText(e))
 	default:
-		if e.Fix != nil {
+		switch {
+		case e.Removed:
+			fmt.Fprintf(w, "%-7s %s: estimated location removed  (%s)\n", e.Action, e.Path, filepath.Base(e.Sidecar))
+		case e.Fix != nil && e.Replaces != nil:
+			fmt.Fprintf(w, "%-7s %s: %s, replacing its own location %s away  (%s)\n",
+				e.Action, e.Path, e.Fix, camsync.FormatDistance(e.Replaces.DistanceTo(e.Fix.Position)), filepath.Base(e.Sidecar))
+		case e.Fix != nil:
 			fmt.Fprintf(w, "%-7s %s: %s  (%s)\n", e.Action, e.Path, e.Fix, filepath.Base(e.Sidecar))
-			return
+		default:
+			fmt.Fprintf(w, "%-7s %s: %s -> %s  (%s)\n", e.Action, e.Path, stampText(e.Before), stampText(e.After), filepath.Base(e.Sidecar))
 		}
-		fmt.Fprintf(w, "%-7s %s: %s -> %s  (%s)\n", e.Action, e.Path, stampText(e.Before), stampText(e.After), filepath.Base(e.Sidecar))
 	}
 }
 
@@ -201,8 +219,46 @@ func reasonText(e app.Entry) string {
 		return e.Reason + "; set one with --clock-zone"
 	case errors.Is(e.Err, camsync.ErrNoLocalZone):
 		return e.Reason + "; set one with --zone"
+	case errors.Is(e.Err, camsync.ErrStaleEstimate):
+		return e.Reason + "; remove it with --prune"
 	}
 	return e.Reason
+}
+
+type clockWarningView struct {
+	Camera     string `json:"camera"`
+	Shift      string `json:"shift"` // the shift that corrects the clock
+	Basis      string `json:"basis"`
+	Confidence string `json:"confidence"`
+}
+
+func clockWarningsJSON(ws []app.ClockWarning) []clockWarningView {
+	out := []clockWarningView{}
+	for _, w := range ws {
+		out = append(out, clockWarningView{Camera: w.Camera, Shift: camsync.FormatDuration(w.Offset), Basis: string(w.Basis), Confidence: string(w.Confidence)})
+	}
+	return out
+}
+
+// printClockWarnings names the cameras whose photos were placed by a clock
+// that is known to be off, with the shift command that corrects each.
+// shiftArgs are appended to every command.
+func printClockWarnings(w io.Writer, ws []app.ClockWarning, shiftArgs []string) {
+	for _, cw := range ws {
+		how, basis := "behind", "estimated with high confidence"
+		if cw.Offset < 0 {
+			how = "ahead"
+		}
+		if cw.Basis == camsync.BasisGPS {
+			basis = "measured against GPS time"
+		}
+		args := append([]string{"camsync", "shift", "--camera", cw.Camera, "--by", camsync.FormatDuration(cw.Offset)}, shiftArgs...)
+		for i, a := range args {
+			args[i] = shellQuote(a)
+		}
+		fmt.Fprintf(w, "\nwarning: the clock of %s runs %s %s (%s), and its photos are placed by the clock as it is. To correct it first:\n  %s\n",
+			cw.Camera, camsync.FormatSpan(cw.Offset), how, basis, strings.Join(args, " "))
+	}
 }
 
 func printChangeSummary(w io.Writer, res *app.ChangeResult) {
@@ -432,20 +488,22 @@ type localizedCameraView struct {
 }
 
 type localizeJSON struct {
-	DryRun    bool                  `json:"dryRun"`
-	Evidence  int                   `json:"evidence"`
-	Cameras   []localizedCameraView `json:"cameras"`
-	Written   int                   `json:"written"`
-	Created   int                   `json:"created"`
-	Skipped   int                   `json:"skipped"`
-	Unchanged int                   `json:"unchanged"`
-	Failed    int                   `json:"failed"`
+	DryRun        bool                  `json:"dryRun"`
+	Evidence      int                   `json:"evidence"`
+	Cameras       []localizedCameraView `json:"cameras"`
+	Written       int                   `json:"written"`
+	Created       int                   `json:"created"`
+	Skipped       int                   `json:"skipped"`
+	Unchanged     int                   `json:"unchanged"`
+	Failed        int                   `json:"failed"`
+	ClockWarnings []clockWarningView    `json:"clockWarnings"`
 }
 
 func localizeView(res *app.LocalizeResult) localizeJSON {
 	v := localizeJSON{
 		DryRun: res.DryRun, Evidence: res.Evidence, Cameras: []localizedCameraView{},
 		Written: res.Written, Created: res.Created, Skipped: res.Skipped, Unchanged: res.Unchanged, Failed: res.Failed,
+		ClockWarnings: clockWarningsJSON(res.ClockWarnings),
 	}
 	for _, c := range res.Cameras {
 		cv := localizedCameraView{
@@ -481,8 +539,9 @@ func printSkipReasons(w io.Writer, res app.ChangeResult) {
 }
 
 // printLocalize renders one row per camera, the reasons photos were skipped
-// unless verbose already listed them, and a summary.
-func printLocalize(w io.Writer, res *app.LocalizeResult, verbose bool) error {
+// unless verbose already listed them, a summary and the clocks that should
+// have been shifted first, with shiftArgs appended to the commands for that.
+func printLocalize(w io.Writer, res *app.LocalizeResult, verbose bool, shiftArgs []string) error {
 	if verbose {
 		fmt.Fprintln(w)
 	}
@@ -509,5 +568,6 @@ func printLocalize(w io.Writer, res *app.LocalizeResult, verbose bool) error {
 	}
 	_, err := fmt.Fprintf(w, "\n%s%d sidecars written (%d new), %d skipped (%d already local), %d failed; local zone from %d phone photos\n",
 		prefix, res.Written, res.Created, res.Skipped, res.Unchanged, res.Failed, res.Evidence)
+	printClockWarnings(w, res.ClockWarnings, shiftArgs)
 	return err
 }

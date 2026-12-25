@@ -58,7 +58,7 @@ shift.`,
 			if rt.json() {
 				err = writeJSON(out, localizeView(res))
 			} else {
-				err = printLocalize(out, res, verbose)
+				err = printLocalize(out, res, verbose, shiftFlags(c.Scope))
 			}
 			if err != nil {
 				return err

@@ -263,6 +263,26 @@ func (e *ClockEstimate) ChangedDays() []DayOffset {
 	return out
 }
 
+// ClockOffTolerance is how far a clock aligned by activity may seem to be
+// off before ClockEstimate.ClockOff says so. Alignment is right to about a
+// minute, so a camera that was shifted correctly still shows a remainder.
+const ClockOffTolerance = 2 * time.Minute
+
+// ClockOff reports whether the camera's clock is off for certain: an offset
+// found with high confidence that is more than the method can be wrong by,
+// GPSTolerance for a clock measured against GPS time and ClockOffTolerance
+// for one aligned by activity. Photos of such a camera are placed in time
+// by a clock known to be wrong until it is shifted.
+func (e *ClockEstimate) ClockOff() bool {
+	if !e.Found || e.Confidence != ConfidenceHigh {
+		return false
+	}
+	if e.Basis == BasisGPS {
+		return e.Offset.Abs() > GPSTolerance
+	}
+	return e.Offset.Abs() >= ClockOffTolerance
+}
+
 // The notes EstimateClocks gives when it cannot estimate a clock. The
 // remaining note, "no reference photos within ...", carries the search range.
 const (

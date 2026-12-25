@@ -108,6 +108,27 @@ func estimate(ctx context.Context, scope Scope, settings ClockSettings, camera s
 	return clocks, selected, nil
 }
 
+// ClockWarning says that a command placed the photos of a camera in time by
+// a clock that is known to be off (see camsync.ClockEstimate.ClockOff).
+// Shifting the camera by Offset first gives a better result.
+type ClockWarning struct {
+	Camera     string
+	Offset     time.Duration // the shift that corrects the clock
+	Basis      camsync.Basis
+	Confidence camsync.Confidence
+}
+
+// clockWarnings returns a warning for every camera whose clock is off.
+func clockWarnings(cameras []*camsync.ClockEstimate) []ClockWarning {
+	var out []ClockWarning
+	for _, e := range cameras {
+		if e.ClockOff() {
+			out = append(out, ClockWarning{Camera: e.Group.Camera, Offset: e.Offset, Basis: e.Basis, Confidence: e.Confidence})
+		}
+	}
+	return out
+}
+
 // SuggestQuery asks how far each camera's clock is off, measured against the
 // cameras whose clocks can be trusted.
 type SuggestQuery struct {

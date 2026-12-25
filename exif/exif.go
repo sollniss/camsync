@@ -43,6 +43,13 @@ const (
 	// south and west negative; the reference tags are folded in.
 	TagGPSLatitude  = 0x0002
 	TagGPSLongitude = 0x0004
+	// What the GPS IFD says about the quality of the position. The altitude
+	// is stored in metres ("1058", without the sea level reference), the
+	// processing method as its text without the character code in front
+	// ("GPS", "NETWORK", "CELLID") and the horizontal error in metres.
+	TagGPSAltitude          = 0x0006
+	TagGPSProcessingMethod  = 0x001B
+	TagGPSHPositioningError = 0x001F
 
 	tagGPSLatitudeRef  = 0x0001
 	tagGPSLongitudeRef = 0x0003
@@ -186,8 +193,9 @@ func newTIFFReader(r io.ReaderAt, base, size int64) (*tiffReader, int64, error) 
 	return t, int64(t.bo.Uint32(hdr[4:8])), nil
 }
 
-// readGPS collects the time, date and coordinates from the GPS IFD at off. A
-// damaged GPS IFD is ignored; it must not cost the photo its other tags.
+// readGPS collects the time, date, coordinates and what is said about their
+// quality from the GPS IFD at off. A damaged GPS IFD is ignored; it must not
+// cost the photo its other tags.
 func (t *tiffReader) readGPS(off int64, tags Tags) {
 	entries, err := t.ifdEntries(off, t.bo)
 	if err != nil {
@@ -213,6 +221,21 @@ func (t *tiffReader) readGPS(off int64, tags Tags) {
 			latRef = e[8]
 		case tag == tagGPSLongitudeRef && typ == 2 && count >= 1:
 			lonRef = e[8]
+		case (tag == TagGPSAltitude || tag == TagGPSHPositioningError) && typ == 5 && count == 1:
+			if v, ok := t.rational(e); ok {
+				tags[tag] = strconv.FormatFloat(v, 'f', -1, 64)
+			}
+		case tag == TagGPSProcessingMethod && (typ == 7 || typ == 2) && count > 0 && count <= 256:
+			b := e[8 : 8+min(count, 4)]
+			if count > 4 {
+				var err error
+				if b, err = t.bytes(int64(t.bo.Uint32(e[8:12])), int64(count)); err != nil {
+					continue
+				}
+			}
+			if s := processingMethod(b); s != "" {
+				tags[TagGPSProcessingMethod] = s
+			}
 		case tag == TagGPSDateStamp && typ == 2 && count > 4 && count <= 64:
 			if b, err := t.bytes(int64(t.bo.Uint32(e[8:12])), int64(count)); err == nil {
 				if s := cleanString(b); s != "" {
@@ -244,6 +267,35 @@ func (t *tiffReader) rationals3(e []byte) ([3]float64, bool) {
 		v[j] = float64(num) / float64(den)
 	}
 	return v, true
+}
+
+// rational reads the single RATIONAL value of an IFD entry. It reports false
+// when it cannot be read or has a zero denominator.
+func (t *tiffReader) rational(e []byte) (float64, bool) {
+	b, err := t.bytes(int64(t.bo.Uint32(e[8:12])), 8)
+	if err != nil {
+		return 0, false
+	}
+	num, den := t.bo.Uint32(b), t.bo.Uint32(b[4:])
+	if den == 0 {
+		return 0, false
+	}
+	return float64(num) / float64(den), true
+}
+
+// processingMethod returns the text of a GPSProcessingMethod value, which
+// starts with eight bytes naming its character code ("ASCII\0\0\0"). Some
+// writers leave them out, and the text itself is ASCII in practice, so the
+// code is dropped when present and NUL bytes, which is all a two-byte code
+// adds to ASCII, are removed.
+func processingMethod(b []byte) string {
+	for _, code := range []string{"ASCII\x00\x00\x00", "UNICODE\x00", "JIS\x00\x00\x00\x00\x00", "\x00\x00\x00\x00\x00\x00\x00\x00"} {
+		if strings.HasPrefix(string(b), code) {
+			b = b[len(code):]
+			break
+		}
+	}
+	return strings.TrimSpace(strings.ToValidUTF8(strings.ReplaceAll(string(b), "\x00", ""), ""))
 }
 
 // coordinate turns degrees, minutes and seconds with a reference letter into

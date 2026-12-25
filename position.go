@@ -45,6 +45,20 @@ func ParseDistance(v string) (float64, error) {
 	return m * scale, nil
 }
 
+// ParseSpeed parses a speed such as "150", "150km/h" or "150 kmh" into
+// kilometres per hour.
+func ParseSpeed(v string) (float64, error) {
+	s := strings.TrimSpace(strings.ToLower(v))
+	for _, unit := range []string{"km/h", "kmh", "kph"} {
+		s = strings.TrimSpace(strings.TrimSuffix(s, unit))
+	}
+	kmh, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(kmh) || math.IsInf(kmh, 0) || kmh < 0 {
+		return 0, fmt.Errorf("invalid speed %q (use forms like 150 or 150km/h)", v)
+	}
+	return kmh, nil
+}
+
 // DistanceTo returns the great-circle distance to o in metres.
 func (p Position) DistanceTo(o Position) float64 {
 	const earthRadius = 6371008.8

@@ -375,12 +375,28 @@ func nikonWorldTimeIFD(bo binary.ByteOrder, tzMinutes int, dst bool) []byte {
 // so the entry's value field is its offset, which is what a GPSInfo pointer
 // holds.
 func GPS(bo binary.ByteOrder, date string, h, m int, sec float64) Entry {
-	return Entry{Tag: exif.TagGPSIFD, Type: 4, Build: func(off int) []byte { return gpsIFD(bo, off, date, h, m, sec, nil) }}
+	return Entry{Tag: exif.TagGPSIFD, Type: 4, Build: func(off int) []byte { return gpsIFD(bo, off, date, h, m, sec, nil, GPSQuality{}) }}
 }
 
 // GPSAt is GPS with a position in signed decimal degrees as well.
 func GPSAt(bo binary.ByteOrder, date string, h, m int, sec, lat, lon float64) Entry {
-	return Entry{Tag: exif.TagGPSIFD, Type: 4, Build: func(off int) []byte { return gpsIFD(bo, off, date, h, m, sec, &[2]float64{lat, lon}) }}
+	return GPSFix(bo, date, h, m, sec, lat, lon, GPSQuality{})
+}
+
+// GPSQuality is what a GPS IFD says about how its position was found. Zero
+// fields are left out of the IFD.
+type GPSQuality struct {
+	Altitude float64 // metres; written when not zero or ZeroAltitude is set
+	// ZeroAltitude writes an altitude of zero, which is what some phones
+	// record with a network location.
+	ZeroAltitude bool
+	Method       string  // GPSProcessingMethod, written after its "ASCII" character code
+	Error        float64 // GPSHPositioningError in metres
+}
+
+// GPSFix is GPSAt with what the device says about the quality of the fix.
+func GPSFix(bo binary.ByteOrder, date string, h, m int, sec, lat, lon float64, q GPSQuality) Entry {
+	return Entry{Tag: exif.TagGPSIFD, Type: 4, Build: func(off int) []byte { return gpsIFD(bo, off, date, h, m, sec, &[2]float64{lat, lon}, q) }}
 }
 
 // GPSBlock builds a TIFF block whose first IFD is a GPS IFD, the layout of
@@ -394,14 +410,14 @@ func GPSBlock(bo binary.ByteOrder, date string, h, m int, sec float64) []byte {
 	}
 	_ = binary.Write(&b, bo, uint16(42))
 	_ = binary.Write(&b, bo, uint32(8))
-	b.Write(gpsIFD(bo, 8, date, h, m, sec, nil))
+	b.Write(gpsIFD(bo, 8, date, h, m, sec, nil, GPSQuality{}))
 	return b.Bytes()
 }
 
-// gpsIFD builds a GPS IFD holding GPSTimeStamp, GPSDateStamp and, if pos is
-// set, the coordinates. It starts at the absolute TIFF offset off, with its
-// values right behind it.
-func gpsIFD(bo binary.ByteOrder, off int, date string, h, m int, sec float64, pos *[2]float64) []byte {
+// gpsIFD builds a GPS IFD holding GPSTimeStamp, GPSDateStamp, the
+// coordinates if pos is set, and what q says. It starts at the absolute TIFF
+// offset off, with its values right behind it.
+func gpsIFD(bo binary.ByteOrder, off int, date string, h, m int, sec float64, pos *[2]float64, q GPSQuality) []byte {
 	type entry struct {
 		tag, typ uint16
 		count    int
@@ -436,9 +452,21 @@ func gpsIFD(bo binary.ByteOrder, off int, date string, h, m int, sec float64, po
 			entry{3, 2, 2, []byte(lonRef + "\x00")},
 			entry{exif.TagGPSLongitude, 5, 3, dms(pos[1])})
 	}
+	if q.Altitude != 0 || q.ZeroAltitude {
+		entries = append(entries,
+			entry{5, 1, 1, []byte{0}}, // GPSAltitudeRef: above sea level
+			entry{exif.TagGPSAltitude, 5, 1, rationals([2]uint32{uint32(math.Round(q.Altitude * 10)), 10})})
+	}
 	entries = append(entries,
-		entry{exif.TagGPSTimeStamp, 5, 3, rationals([2]uint32{uint32(h), 1}, [2]uint32{uint32(m), 1}, [2]uint32{uint32(sec * 1000), 1000})},
-		entry{exif.TagGPSDateStamp, 2, len(date) + 1, append([]byte(date), 0)})
+		entry{exif.TagGPSTimeStamp, 5, 3, rationals([2]uint32{uint32(h), 1}, [2]uint32{uint32(m), 1}, [2]uint32{uint32(sec * 1000), 1000})})
+	if q.Method != "" {
+		method := append([]byte("ASCII\x00\x00\x00"), q.Method...)
+		entries = append(entries, entry{exif.TagGPSProcessingMethod, 7, len(method), method})
+	}
+	entries = append(entries, entry{exif.TagGPSDateStamp, 2, len(date) + 1, append([]byte(date), 0)})
+	if q.Error != 0 {
+		entries = append(entries, entry{exif.TagGPSHPositioningError, 5, 1, rationals([2]uint32{uint32(math.Round(q.Error * 10)), 10})})
+	}
 
 	var b, data bytes.Buffer
 	put := func(v any) { _ = binary.Write(&b, bo, v) }
