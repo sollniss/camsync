@@ -23,15 +23,18 @@ writes the result to XMP sidecars. Shifts accumulate: running --by 30s twice
 shifts by one minute. Timestamps are read from the sidecar first and from the
 image as fallback, so "list" always shows the effective values.
 
---timezone (alias --tz) stamps a UTC offset on the written dates. Use it for
-cameras that record
-no zone: Immich and other readers treat a zone-less sidecar date as UTC.
-Zones found in the image (EXIF OffsetTime, or the Canon and Nikon maker
-notes) or in an existing sidecar are kept automatically. --timezone may be used
-without --by to fix the zone alone.`,
+--timezone (alias --tz) stamps a zone on the written dates. Use it for
+cameras that record no zone: Immich and other readers treat a zone-less
+sidecar date as UTC. The zone is a UTC offset, or a name such as
+Europe/Berlin, which stamps the offset in force there on each photo's date:
++01:00 in winter and +02:00 in summer. Zones found in the image (EXIF
+OffsetTime, or the Canon and Nikon maker notes) or in an existing sidecar
+are kept automatically. --timezone may be used without --by to fix the zone
+alone.`,
 		Example: `  camsync shift --camera sony --by 2m30s ~/Photos/trip
   camsync shift --camera "Canon EOS R5" --by -45s --dry-run ~/Photos/trip
-  camsync shift --camera 2 --timezone +02:00 ~/Photos/trip`,
+  camsync shift --camera 2 --timezone +02:00 ~/Photos/trip
+  camsync shift --camera 2 --timezone Europe/Berlin ~/Photos/2024`,
 		Args:              dirArgs,
 		ValidArgsFunction: completeDirs,
 		RunE: rt.runE(func(cmd *cobra.Command, args []string) error {
@@ -63,7 +66,7 @@ without --by to fix the zone alone.`,
 	f := cmd.Flags()
 	f.StringVarP(&camera, "camera", "c", "", `camera as printed by "list": exact name, row number or unique substring`)
 	f.StringVar(&by, "by", "", "amount to shift by, e.g. 2m30s, -45s, 1h, +1d2h (a leading sign applies to the whole value)")
-	f.StringVar(&tz, "timezone", "", "UTC offset to stamp on the written timestamps, e.g. +02:00 or Z (alias: --tz)")
+	f.StringVar(&tz, "timezone", "", "zone to stamp on the written timestamps: an offset such as +02:00 or Z, or a name such as Europe/Berlin (alias: --tz)")
 	f.SetNormalizeFunc(aliasFlags(map[string]string{"tz": "timezone"}))
 	registerCompletions(cmd, map[string]cobra.CompletionFunc{"camera": completeCamera, "by": noFileComp, "timezone": noFileComp})
 	f.BoolVarP(&dryRun, "dry-run", "n", false, "report what would change without writing anything")

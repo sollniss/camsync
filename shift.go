@@ -32,11 +32,12 @@ type Change struct {
 type Shift struct {
 	// By is the wall-clock amount to add. It may be zero when only Zone is set.
 	By time.Duration
-	// Zone, if not empty, is the UTC offset ("+02:00", "Z") stamped on the
-	// written dates, replacing whatever the source has. Use it for cameras
-	// that record no zone at all: readers such as Immich treat a zone-less
-	// sidecar date as UTC. Normalise user input with ParseZone.
-	Zone string
+	// Zone, if set, is the zone stamped on the written dates, replacing
+	// whatever the source has: a UTC offset ("+02:00", "Z"), or a zone by
+	// name, which stamps the offset in force there at each date. Use it for
+	// cameras that record no zone at all: readers such as Immich treat a
+	// zone-less sidecar date as UTC.
+	Zone Zone
 }
 
 // PlanShift plans moving the photo's timestamps by s, on top of any shift
@@ -54,10 +55,10 @@ func PlanShift(p *Photo, s Shift) (*Change, error) {
 		x := p.Digitized.Add(s.By)
 		dig = &x
 	}
-	if s.Zone != "" {
-		orig.TZ = s.Zone
+	if !s.Zone.IsZero() {
+		orig.TZ = s.Zone.designator(orig.T)
 		if dig != nil {
-			dig.TZ = s.Zone
+			dig.TZ = s.Zone.designator(dig.T)
 		}
 	}
 	return newChange(p, orig, dig), nil

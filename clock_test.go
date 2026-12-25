@@ -205,14 +205,14 @@ func TestEstimateClocks(t *testing.T) {
 		t.Errorf("wall clocks %v, timeline %d", clocks.WallClocks, clocks.Timeline.Len())
 	}
 	if e := est[0]; !e.Found || e.Reference || e.Basis != BasisActivity || (e.Offset-10*time.Minute).Abs() > 3*time.Minute ||
-		e.ClockZone != (ClockZone{local, ZoneFromActivity}) {
+		e.ClockZone != (ClockZone{Zone: local, Source: ZoneFromActivity}) {
 		t.Errorf("behind = %+v", e)
 	}
-	if e := est[1]; !e.Reference || e.Basis != BasisGPS || e.GPS == nil || !e.GPS.ZoneInferred || e.ClockZone != (ClockZone{local, ZoneFromGPS}) {
+	if e := est[1]; !e.Reference || e.Basis != BasisGPS || e.GPS == nil || !e.GPS.ZoneInferred || e.ClockZone != (ClockZone{Zone: local, Source: ZoneFromGPS}) {
 		t.Errorf("good GPS = %+v", e)
 	}
 	if e := est[2]; !e.Found || e.Basis != BasisGPS || e.Offset != -90*time.Second || e.Matched != 5 || e.Confidence != ConfidenceHigh ||
-		e.ClockZone != (ClockZone{local, ZoneFromPhotos}) {
+		e.ClockZone != (ClockZone{Zone: local, Source: ZoneFromPhotos}) {
 		t.Errorf("gps camera = %+v", e)
 	}
 	if e := est[3]; !e.Reference || e.Basis != BasisPhone || e.Found || e.ClockZone.Source != ZoneLocal {
@@ -259,19 +259,19 @@ func TestEstimateClocksComparesMomentsInTime(t *testing.T) {
 	// No zone, clock on UTC and a minute behind.
 	utcCam := zonedGroup("SONY", "ILCE-7M3", cam, 0, -time.Minute, "")
 	est := EstimateClocks([]*Group{camera, phone, utcCam}, ClockOptions{}).Cameras
-	if e := est[0]; !e.Found || (e.Offset+150*time.Second).Abs() > 3*time.Minute || e.ClockZone != (ClockZone{9 * time.Hour, ZoneFromPhotos}) {
+	if e := est[0]; !e.Found || (e.Offset+150*time.Second).Abs() > 3*time.Minute || e.ClockZone != (ClockZone{Zone: 9 * time.Hour, Source: ZoneFromPhotos}) {
 		t.Errorf("camera = %+v", e)
 	}
 	if e := est[1]; !e.Reference || e.ClockZone.Source != ZoneLocal {
 		t.Errorf("phone = %+v", e)
 	}
-	if e := est[2]; !e.Found || (e.Offset-time.Minute).Abs() > 3*time.Minute || e.ClockZone != (ClockZone{0, ZoneFromActivity}) {
+	if e := est[2]; !e.Found || (e.Offset-time.Minute).Abs() > 3*time.Minute || e.ClockZone != (ClockZone{Zone: 0, Source: ZoneFromActivity}) {
 		t.Errorf("UTC camera = %+v", e)
 	}
 
 	// A clock zone set by the caller wins.
-	est = EstimateClocks([]*Group{camera, phone, utcCam}, ClockOptions{ClockZones: map[*Group]time.Duration{utcCam: time.Hour}}).Cameras
-	if e := est[2]; !e.Found || (e.Offset-time.Hour-time.Minute).Abs() > 3*time.Minute || e.ClockZone != (ClockZone{time.Hour, ZoneFromUser}) {
+	est = EstimateClocks([]*Group{camera, phone, utcCam}, ClockOptions{ClockZones: map[*Group]Zone{utcCam: FixedZone(time.Hour)}}).Cameras
+	if e := est[2]; !e.Found || (e.Offset-time.Hour-time.Minute).Abs() > 3*time.Minute || e.ClockZone != (ClockZone{Zone: time.Hour, Source: ZoneFromUser}) {
 		t.Errorf("user clock zone = %+v", e)
 	}
 

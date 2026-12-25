@@ -73,7 +73,8 @@ func (s Stamp) String() string {
 var zoneRe = regexp.MustCompile(`^([+-])(\d{1,2}):?(\d{2})$`)
 
 // ParseZone normalises a UTC offset given as "+02:00", "+0200", "-5:30",
-// "Z" or "UTC" to the "+hh:mm" (or "Z") form used in XMP dates.
+// "Z" or "UTC" to the "+hh:mm" (or "Z") form used in XMP dates. LoadZone
+// also accepts zones by name.
 func ParseZone(v string) (string, error) {
 	v = strings.TrimSpace(v)
 	if strings.EqualFold(v, "Z") || strings.EqualFold(v, "UTC") {
@@ -289,14 +290,4 @@ func FormatZone(d time.Duration) string {
 		sign, d = "-", -d
 	}
 	return fmt.Sprintf("%s%02d:%02d", sign, int(d.Hours()), int(d.Minutes())%60)
-}
-
-// ParseZoneOffset parses a UTC offset in any form ParseZone accepts.
-func ParseZoneOffset(v string) (time.Duration, error) {
-	tz, err := ParseZone(v)
-	if err != nil {
-		return 0, err
-	}
-	d, _ := Stamp{TZ: tz}.ZoneOffset()
-	return d, nil
 }

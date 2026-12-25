@@ -26,6 +26,8 @@ their photos record, or the one implied by their GPS time. For every photo
 the phone photo closest in time decides, within --zone-gap (default 24h), so
 trips across zones and daylight saving changes come out right. Where no phone
 photo is near, --zone sets the local zone; otherwise the photo is skipped.
+Given by name, as in --zone Europe/Berlin, it follows that zone's daylight
+saving time, which a fixed offset such as +02:00 does not.
 
 To know the moment a photo was taken, every camera's clock zone must be
 known; see "camsync suggest --help". Check it with suggest first and fix a
@@ -37,7 +39,8 @@ localize again only touches new photos. "reset" undoes it together with any
 shift.`,
 		Example: `  camsync localize --dry-run ~/Photos/trip
   camsync localize --clock-zone sony=Z ~/Photos/trip
-  camsync localize --camera canon --zone +02:00 -v ~/Photos/trip`,
+  camsync localize --camera canon --zone +02:00 -v ~/Photos/trip
+  camsync localize --zone Europe/Berlin ~/Photos/2024`,
 		Args:              dirArgs,
 		ValidArgsFunction: completeDirs,
 		RunE: rt.runE(func(cmd *cobra.Command, args []string) error {
@@ -72,7 +75,7 @@ shift.`,
 	clock.register(cmd)
 	f := cmd.Flags()
 	f.StringVarP(&camera, "camera", "c", "", `only localize this camera, as printed by "list" (all cameras still provide evidence)`)
-	f.StringVar(&zone, "zone", "", "local zone where no phone photo tells it, e.g. +02:00")
+	f.StringVar(&zone, "zone", "", "local zone where no phone photo tells it, e.g. +02:00 or Europe/Berlin")
 	f.BoolVarP(&dryRun, "dry-run", "n", false, "report what would change without writing anything")
 	f.BoolVarP(&verbose, "verbose", "v", false, "also list every photo")
 	registerCompletions(cmd, map[string]cobra.CompletionFunc{"camera": completeCamera, "zone": noFileComp})

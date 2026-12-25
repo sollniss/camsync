@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	_ "time/tzdata" // zone names work without a time zone database on the system
 
 	"github.com/spf13/cobra"
 

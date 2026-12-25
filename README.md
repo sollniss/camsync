@@ -20,8 +20,8 @@ go build -o camsync ./cmd/camsync
 ```
 camsync list     [DIR] [-v] [-r] [-o table|json]
 camsync suggest  [DIR] [--reference NAME]... [--clock-zone NAME=ZONE]... [--max-offset DURATION]
-camsync shift    [DIR] --camera NAME [--by DURATION] [--timezone OFFSET] [--dry-run]
-camsync localize [DIR] [--camera NAME] [--zone OFFSET] [--zone-gap DURATION] [--clock-zone NAME=ZONE]... [--dry-run] [-v]
+camsync shift    [DIR] --camera NAME [--by DURATION] [--timezone ZONE] [--dry-run]
+camsync localize [DIR] [--camera NAME] [--zone ZONE] [--zone-gap DURATION] [--clock-zone NAME=ZONE]... [--dry-run] [-v]
 camsync geotag   [DIR] [--camera NAME] [--gpx FILE]... [--max-gap DURATION] [--max-bridge DURATION] [--max-distance METRES] [--max-speed SPEED] [--prune] [--dry-run] [-v]
 camsync reset    [DIR] --camera NAME [--dry-run]
 camsync organize [DIR] [--open] [--listen ADDR] [--tiles URL|none] [--gap DURATION] [--jump DISTANCE] [--home LAT,LON] [--inbox DIR]... [--layout auto|trips|periods] [--plan FILE] [--apply FILE] [--undo] [--dry-run] [-v]
@@ -66,6 +66,12 @@ camsync organize [DIR] [--open] [--listen ADDR] [--tiles URL|none] [--gap DURATI
 Durations: `2m30s`, `-45s`, `1h`, `+1d2h`. A leading sign applies to the whole
 value. `--timezone +02:00` (or `--tz`) stamps a zone on the written dates (see Timezones). Add
 `-r` to include sub-directories. Every command has `--help` with examples.
+
+Zones: a UTC offset (`+02:00`, `-0530`, `Z`), or a name from the time zone
+database (`Europe/Berlin`, `Asia/Tokyo`) wherever a zone is given. A name
+follows that zone's daylight saving time, so each photo gets the offset in
+force on its date; an offset is the same all year. The database is built
+in, so names work on any system.
 
 ### Finding the offset
 
@@ -130,8 +136,10 @@ ZONE:
   local time as the local zone. The clock error is what remains.
 
 Correct a wrong guess with `--clock-zone sony=Z` (camera as for `--camera`,
-any zone `--timezone` accepts). Only when no photo carries any zone
-information are wall clocks compared.
+any zone `--timezone` accepts). A name, as in
+`--clock-zone sony=Europe/Berlin`, stands for a clock that was kept on that
+zone's time through its daylight saving changes. Only when no photo carries
+any zone information are wall clocks compared.
 
 ### Local time
 
@@ -154,11 +162,16 @@ dry run: 535 sidecars written (168 new), 276 skipped (276 already local), 0 fail
 ```
 
 The local zone comes from the phones: the zone their photos record, or the
-difference between their clock and their GPS time. For each photo the phone
+difference between their clock and their GPS time. A GPS time is not always
+the time of the photo, since some phones record that of an old fix or one a
+whole hour off; the zone it gives is not believed when the phone photos
+within the same hour say otherwise. For each photo the phone
 photo closest in time decides, within `--zone-gap` (default 24h), so trips
 across zones and daylight saving changes come out right. A camera's own zone
 setting never counts as evidence. Where no phone photo is within reach,
-`--zone +02:00` sets the local zone; otherwise the photo is skipped.
+`--zone +02:00` sets the local zone; otherwise the photo is skipped. For
+photos from both sides of a daylight saving change, `--zone Europe/Berlin`
+gives each the offset in force at its moment.
 
 The moment each photo was taken comes from its camera's clock zone, as shown
 by `suggest`; check it there first and fix a guess with `--clock-zone`.
@@ -454,7 +467,9 @@ knows the zone from the image but treats a zone-less sidecar date as UTC, so
 the photo would appear shifted by the zone offset. Pass `--timezone +02:00` (any
 `+hh:mm`, or `Z`; `--tz` is an alias) to stamp a zone on the written dates. It can be used
 without `--by` to fix the zone alone. Other makers' maker notes are not read;
-use `--timezone` for those.
+use `--timezone` for those. With a name, `--timezone Europe/Berlin` stamps
+`+01:00` on the winter photos and `+02:00` on the summer ones, which a
+camera used all year at home needs.
 
 Phones usually store no zone at all. Immich derives one from the GPS
 coordinates or the GPS clock, so it shows a zone where `list` shows none.

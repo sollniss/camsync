@@ -47,3 +47,44 @@ func TestTimeline(t *testing.T) {
 		t.Error("empty timeline")
 	}
 }
+
+func TestTimelineDoubtsGPSZones(t *testing.T) {
+	gpsAt := func(utc time.Time) *time.Time { return &utc }
+	day := tripStart.Add(10 * time.Hour) // UTC
+	const berlin = 2 * time.Hour
+	// A zone-less phone at +02:00: wall is its clock, off is how far its GPS
+	// time is from the truth.
+	phone := func(min int, off time.Duration) *Photo {
+		at := day.Add(time.Duration(min) * time.Minute)
+		return photoAt("Sony", "F3111", at.Add(berlin), "", gpsAt(at.Add(off)))
+	}
+	// Some fixes are a whole hour early, which reads as +03:00: one among
+	// good ones, two against two, and a run of them at the very end.
+	photos := []*Photo{
+		phone(0, 0), phone(1, 0), phone(2, -time.Hour), phone(3, 0),
+		phone(300, 0), phone(301, -time.Hour), phone(302, 0), phone(303, -time.Hour),
+		phone(600, 0), phone(601, 0), phone(602, 0), phone(603, 0), phone(604, -time.Hour), phone(605, -time.Hour), phone(606, -time.Hour),
+	}
+	tl := NewTimeline(photos)
+	if zs := tl.Zones(); len(zs) != 1 || zs[0] != berlin || tl.Len() != 7 {
+		t.Fatalf("zones = %v of %d observations", zs, tl.Len())
+	}
+	// Where two said one zone and two the other, neither is believed, and
+	// the observations further away tell the zone.
+	if o, ok := tl.ZoneAtWall(photos[5].Original.T, DefaultMaxZoneGap); !ok || o.Zone != berlin || o.Photo != photos[3] {
+		t.Errorf("between the doubtful ones: %+v %v", o, ok)
+	}
+
+	// A recorded zone is not doubted, and outvotes what a GPS time says.
+	recorded := photoAt("Apple", "iPhone 15", day.Add(700*time.Minute+3*time.Hour), "+03:00", nil)
+	tl = NewTimeline([]*Photo{recorded, phone(700, 0)})
+	if zs := tl.Zones(); len(zs) != 1 || zs[0] != 3*time.Hour {
+		t.Errorf("recorded against GPS: %v", zs)
+	}
+	// Flying on changes the zone and the wall clock with it: no doubt there.
+	tokyo := photoAt("Sony", "F3111", day.Add(14*time.Hour+9*time.Hour), "", gpsAt(day.Add(14*time.Hour)))
+	tl = NewTimeline([]*Photo{phone(0, 0), phone(1, 0), tokyo})
+	if zs := tl.Zones(); len(zs) != 2 || tl.Len() != 3 {
+		t.Errorf("after a flight: %v of %d", zs, tl.Len())
+	}
+}

@@ -75,7 +75,9 @@ func findSidecar(candidates []string) string {
 // fileSet is the listing a scan collects, so that sidecars can be looked
 // up without going back to the file system. Lookups are exact first and
 // case-insensitive second, so IMG_0001.jpg.XMP is found for IMG_0001.jpg on
-// every file system.
+// every file system. A sidecar that names another file of the listing in
+// full is that file's: IMG_0001.JPG.xmp is not found for the IMG_0001.jpg
+// of a second camera next to IMG_0001.JPG.
 type fileSet struct {
 	exact  map[string]bool
 	folded map[string]string // lower-cased path -> first path seen
@@ -91,17 +93,23 @@ func (s *fileSet) add(path string) {
 	}
 }
 
-// find returns the first candidate present in the set, or "".
-func (s *fileSet) find(candidates []string) string {
+// find returns the first of the candidate sidecars of the file at path that
+// is present in the set, or "".
+func (s *fileSet) find(path string, candidates []string) string {
 	for _, c := range candidates {
 		if s.exact[c] {
 			return c
 		}
 	}
 	for _, c := range candidates {
-		if p := s.folded[strings.ToLower(c)]; p != "" {
-			return p
+		p := s.folded[strings.ToLower(c)]
+		if p == "" {
+			continue
 		}
+		if owner := strings.TrimSuffix(p, filepath.Ext(p)); owner != path && s.exact[owner] {
+			continue
+		}
+		return p
 	}
 	return ""
 }
@@ -473,7 +481,7 @@ func Scan(ctx context.Context, dir string, opts ScanOptions) (*ScanResult, error
 			break
 		}
 		target, candidates := SidecarPaths(path, opts.SidecarStyle)
-		sidecar := files.find(candidates)
+		sidecar := files.find(path, candidates)
 		wg.Add(1)
 		sem <- struct{}{}
 		go func() {

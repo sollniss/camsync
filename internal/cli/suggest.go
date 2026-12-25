@@ -21,7 +21,7 @@ type clockFlags struct {
 func (c *clockFlags) register(cmd *cobra.Command) {
 	f := cmd.Flags()
 	f.StringArrayVar(&c.references, "reference", nil, `trusted camera as printed by "list"; repeat for several (default: phones and cameras that agree with GPS)`)
-	f.StringArrayVar(&c.clockZones, "clock-zone", nil, `zone a camera's clock runs on, as CAMERA=ZONE, e.g. "sony=Z" or "canon=+09:00"; repeat for several`)
+	f.StringArrayVar(&c.clockZones, "clock-zone", nil, `zone a camera's clock runs on, as CAMERA=ZONE, e.g. "sony=Z", "canon=+09:00" or "canon=Europe/Berlin"; repeat for several`)
 	f.StringVar(&c.maxOffset, "max-offset", "", "largest clock error to search for, e.g. 30m or 14h (default 12h)")
 	f.StringVar(&c.zoneGap, "zone-gap", "", "how far in time a phone photo tells the local zone (default 24h)")
 	registerCompletions(cmd, map[string]cobra.CompletionFunc{"reference": completeCamera, "clock-zone": completeClockZone, "max-offset": noFileComp, "zone-gap": noFileComp})
@@ -96,7 +96,9 @@ zone its clock runs on, matters. It is the zone its photos record, "local"
 for phones, the zone implied by GPS times, or, for a camera without any of
 these, the whole hour that best lines up its wall clock with the references.
 A camera set to UTC shows up as +00:00, one left on Japan time as +09:00.
-Override a guess with --clock-zone CAMERA=ZONE.
+Override a guess with --clock-zone CAMERA=ZONE. The zone is a UTC offset, or
+a name such as Europe/Berlin for a clock that was kept on that zone's time
+through its daylight saving changes.
 
 CONFIDENCE is high when no other shift comes close to explaining the photos
 equally well, and low when the photos are too few or too evenly spread to

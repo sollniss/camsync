@@ -13,7 +13,7 @@ type ShiftCommand struct {
 	Scope
 	Camera string        // as printed by list: exact name, row number or unique substring
 	By     time.Duration // wall-clock amount to add; may be zero when Zone is set
-	Zone   string        // UTC offset to stamp on the written dates, any form ParseZone accepts
+	Zone   string        // zone to stamp on the written dates: an offset or a name, any form LoadZone accepts
 	DryRun bool
 }
 
@@ -32,7 +32,7 @@ func (c ShiftCommand) check() error {
 		return errors.New("a shift amount or a zone is required")
 	}
 	if c.Zone != "" {
-		if _, err := camsync.ParseZone(c.Zone); err != nil {
+		if _, err := camsync.LoadZone(c.Zone); err != nil {
 			return err
 		}
 	}
@@ -92,7 +92,7 @@ type Entry struct {
 type ChangeResult struct {
 	Camera  string // resolved camera name
 	By      time.Duration
-	Zone    string // normalised zone, "" if none was requested
+	Zone    string // normalised zone: an offset or a zone name, "" if none was requested
 	DryRun  bool
 	Entries []Entry
 	Written int // sidecars written (created + updated)
@@ -118,12 +118,12 @@ func (h ShiftHandler) Handle(ctx context.Context, cmd ShiftCommand) (*ChangeResu
 	}
 	shift := camsync.Shift{By: cmd.By}
 	if cmd.Zone != "" {
-		shift.Zone, _ = camsync.ParseZone(cmd.Zone) // validated above
+		shift.Zone, _ = camsync.LoadZone(cmd.Zone) // validated above
 	}
 	plan := func(p *camsync.Photo) (*camsync.Change, error) { return camsync.PlanShift(p, shift) }
 	res, err := apply(ctx, cmd.Scope, cmd.Camera, cmd.DryRun, plan, h.Progress)
 	if res != nil {
-		res.By, res.Zone = cmd.By, shift.Zone
+		res.By, res.Zone = cmd.By, shift.Zone.String()
 	}
 	return res, err
 }

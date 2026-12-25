@@ -32,8 +32,9 @@ func (u unchanged) Is(target error) bool { return target == ErrUnchanged }
 // LocalizeOptions controls PlanLocalize.
 type LocalizeOptions struct {
 	// Zone, if set, is the local zone used where the timeline has no
-	// observation within reach.
-	Zone *time.Duration
+	// observation within reach. A zone given by name gives each photo the
+	// offset in force at its moment.
+	Zone Zone
 }
 
 // PlanLocalize plans rewriting the timestamps of a photo of camera e in the
@@ -54,8 +55,8 @@ func (c *Clocks) PlanLocalize(e *ClockEstimate, p *Photo, opts LocalizeOptions) 
 	var local time.Duration
 	if o, ok := c.Timeline.ZoneAt(instant, c.MaxZoneGap); ok {
 		local = o.Zone
-	} else if opts.Zone != nil {
-		local = *opts.Zone
+	} else if !opts.Zone.IsZero() {
+		local = opts.Zone.At(instant)
 	} else {
 		return nil, fmt.Errorf("%w within %s", ErrNoLocalZone, FormatSpan(c.MaxZoneGap))
 	}

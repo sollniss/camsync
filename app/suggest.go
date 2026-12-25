@@ -18,7 +18,7 @@ type ClockSettings struct {
 	// timestamps agree with their GPS times are used.
 	References []string
 	// ClockZones set the zone a camera's clock runs on, as "CAMERA=ZONE" with
-	// the camera selected like References and any zone ParseZone accepts.
+	// the camera selected like References and any zone LoadZone accepts.
 	ClockZones []string
 	// MaxOffset is the largest clock error searched; zero selects
 	// camsync.DefaultMaxOffset.
@@ -42,12 +42,12 @@ func (s ClockSettings) check() error {
 
 // splitClockZone parses "CAMERA=ZONE". Camera names may contain "=", zones
 // never do, so the last one separates them.
-func splitClockZone(v string) (camera string, zone time.Duration, err error) {
+func splitClockZone(v string) (camera string, zone camsync.Zone, err error) {
 	i := strings.LastIndexByte(v, '=')
 	if i <= 0 {
-		return "", 0, fmt.Errorf("clock zone %q must have the form CAMERA=ZONE", v)
+		return "", zone, fmt.Errorf("clock zone %q must have the form CAMERA=ZONE", v)
 	}
-	zone, err = camsync.ParseZoneOffset(v[i+1:])
+	zone, err = camsync.LoadZone(v[i+1:])
 	return v[:i], zone, err
 }
 
@@ -68,7 +68,7 @@ func (s ClockSettings) options(groups []*camsync.Group) (camsync.ClockOptions, e
 			return opts, invalid(err)
 		}
 		if opts.ClockZones == nil {
-			opts.ClockZones = map[*camsync.Group]time.Duration{}
+			opts.ClockZones = map[*camsync.Group]camsync.Zone{}
 		}
 		opts.ClockZones[g] = zone
 	}

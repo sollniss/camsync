@@ -22,7 +22,7 @@ func TestPlanLocalize(t *testing.T) {
 	dig := jst.Photos[0].Original.Add(time.Second)
 	jst.Photos[0].Digitized = &dig
 	utc := zonedGroup("SONY", "ILCE-7M3", instants, 0, 0, "")
-	clocks := EstimateClocks([]*Group{jst, phone, utc}, ClockOptions{ClockZones: map[*Group]time.Duration{utc: 0}})
+	clocks := EstimateClocks([]*Group{jst, phone, utc}, ClockOptions{ClockZones: map[*Group]Zone{utc: FixedZone(0)}})
 
 	ch, err := clocks.PlanLocalize(clocks.Estimate(jst), jst.Photos[0], LocalizeOptions{})
 	if err != nil || ch.NewOriginal.String() != "2024-05-01 22:00:00 +02:00" || ch.Fields[xmp.DateTimeDigitized] != "2024-05-01T22:00:01+02:00" {
@@ -45,10 +45,18 @@ func TestPlanLocalize(t *testing.T) {
 	if _, err := clocks.PlanLocalize(clocks.Estimate(jst), far, LocalizeOptions{}); err == nil {
 		t.Error("photo out of reach should be skipped")
 	}
-	cet := time.Hour
-	ch, err = clocks.PlanLocalize(clocks.Estimate(jst), far, LocalizeOptions{Zone: &cet})
+	ch, err = clocks.PlanLocalize(clocks.Estimate(jst), far, LocalizeOptions{Zone: FixedZone(time.Hour)})
 	if err != nil || ch.NewOriginal.String() != "2024-05-04 21:00:00 +01:00" {
 		t.Errorf("fallback zone: %v %v", ch, err)
+	}
+	// A zone by name knows that Berlin is on summer time in May.
+	named, err := LoadZone("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, err = clocks.PlanLocalize(clocks.Estimate(jst), far, LocalizeOptions{Zone: named})
+	if err != nil || ch.NewOriginal.String() != "2024-05-04 22:00:00 +02:00" {
+		t.Errorf("fallback zone by name: %v %v", ch, err)
 	}
 
 	// A zone-less camera whose clock zone is only a weak guess is not placed.
@@ -77,8 +85,5 @@ func TestOffsetIgnoresZoneRewrites(t *testing.T) {
 	p.FileOriginal.TZ = "" // unknown: wall clocks
 	if d, _ := p.Offset(); d != -7*time.Hour-150*time.Second {
 		t.Errorf("zone-less file: %v", d)
-	}
-	if d, err := ParseZoneOffset("-0530"); err != nil || d != -5*time.Hour-30*time.Minute {
-		t.Errorf("ParseZoneOffset = %v %v", d, err)
 	}
 }

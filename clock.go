@@ -163,8 +163,10 @@ type ClockOptions struct {
 	// and cameras whose timestamps agree with GPS time are used.
 	References []*Group
 	// ClockZones sets the zone a camera's clock runs on, overriding what
-	// EstimateClocks would work out.
-	ClockZones map[*Group]time.Duration
+	// EstimateClocks would work out. A zone given by name stands for a clock
+	// that shows the time of that zone all year, daylight saving time
+	// included.
+	ClockZones map[*Group]Zone
 	// MaxOffset is the largest clock error searched by activity alignment;
 	// zero selects DefaultMaxOffset.
 	MaxOffset time.Duration
@@ -188,22 +190,35 @@ const (
 // ClockZone is the zone a camera's clock runs on. Photos that record a zone
 // use their own; this one places the photos that do not.
 type ClockZone struct {
-	Zone   time.Duration // meaningful when Source is neither "" nor ZoneLocal
+	Zone   time.Duration // meaningful when Source is neither "" nor ZoneLocal, and Location is nil
 	Source ZoneSource    // "" when unknown
+	// Location is set when the caller gave the zone by name: the clock then
+	// shows the time of that zone, whose offset changes over the year.
+	Location *time.Location
 }
 
 // Known reports whether the zone is known, local included.
 func (z ClockZone) Known() bool { return z.Source != "" }
 
-// String renders the zone as "+09:00", "local" or "unknown".
+// String renders the zone as "+09:00", "Asia/Tokyo", "local" or "unknown".
 func (z ClockZone) String() string {
-	switch z.Source {
-	case "":
+	switch {
+	case z.Source == "":
 		return "unknown"
-	case ZoneLocal:
+	case z.Source == ZoneLocal:
 		return "local"
+	case z.Location != nil:
+		return z.Location.String()
 	}
 	return FormatZone(z.Zone)
+}
+
+// offsetAt returns the UTC offset of the zone when the clock shows wall.
+func (z ClockZone) offsetAt(wall time.Time) time.Duration {
+	if z.Location != nil {
+		return Zone{loc: z.Location}.AtWall(wall)
+	}
+	return z.Zone
 }
 
 // ClockEstimate is the verdict on one camera's clock.
@@ -337,7 +352,7 @@ func (c *Clocks) Instant(e *ClockEstimate, p *Photo) (time.Time, bool) {
 		o, ok := c.Timeline.ZoneAtWall(t, c.MaxZoneGap)
 		return t.Add(-o.Zone), ok
 	}
-	return t.Add(-e.ClockZone.Zone), true
+	return t.Add(-e.ClockZone.offsetAt(t)), true
 }
 
 // instants returns the instants of the camera's photos that have one.
@@ -404,13 +419,13 @@ func EstimateClocks(groups []*Group, opts ClockOptions) *Clocks {
 		}
 		recorded := photosZone(g.Photos)
 		if z, ok := opts.ClockZones[g]; ok {
-			e.ClockZone = ClockZone{z, ZoneFromUser}
+			e.ClockZone = z.clockZone()
 		} else if phone {
 			e.ClockZone = ClockZone{Source: ZoneLocal}
 		} else if recorded.ok {
-			e.ClockZone = ClockZone{recorded.d, ZoneFromPhotos}
+			e.ClockZone = ClockZone{Zone: recorded.d, Source: ZoneFromPhotos}
 		} else if e.GPS != nil {
-			e.ClockZone = ClockZone{e.GPS.Zone, ZoneFromGPS}
+			e.ClockZone = ClockZone{Zone: e.GPS.Zone, Source: ZoneFromGPS}
 		}
 		if recorded.ok || e.GPS != nil {
 			c.WallClocks = false
@@ -495,7 +510,7 @@ func (c *Clocks) judge(e *ClockEstimate, ref []time.Time, hasReference bool) {
 			break
 		}
 		z := nearestZone(-a.Offset, c.Timeline.Zones())
-		e.ClockZone = ClockZone{z, ZoneFromActivity}
+		e.ClockZone = ClockZone{Zone: z, Source: ZoneFromActivity}
 		e.aligned(a, z)
 		c.checkDays(e, ref, photos, walls, search, z)
 	}

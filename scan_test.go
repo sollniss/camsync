@@ -336,7 +336,7 @@ func TestZones(t *testing.T) {
 	if ch.NewOriginal.XMP() != "2018-03-28T00:00:31.09+02:00" {
 		t.Errorf("canon shifted = %s", ch.NewOriginal.XMP())
 	}
-	ch, err = PlanShift(byName["none.jpg"], Shift{Zone: "+02:00"})
+	ch, err = PlanShift(byName["none.jpg"], Shift{Zone: FixedZone(2 * time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -592,5 +592,34 @@ func TestCoarseFix(t *testing.T) {
 		if got := coarseFix(tags); got != c.want {
 			t.Errorf("method %q, error %q, altitude %q: coarse = %v", c.method, c.herr, c.alt, got)
 		}
+	}
+}
+
+func TestSidecarOfNamesakes(t *testing.T) {
+	// Two cameras numbered a photo alike, and only the first has a sidecar:
+	// it is not found for the second, whose name differs in case only.
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "IMG_0001.JPG"), testimg.JPEG(testimg.Simple("Canon", "Canon PowerShot G9 X", "2018:07:13 20:26:39")))
+	mustWrite(t, filepath.Join(dir, "IMG_0001.jpg"), testimg.JPEG(testimg.Simple("Apple", "iPhone 6s", "2018:07:13 15:33:46")))
+	mustWrite(t, filepath.Join(dir, "IMG_0001.JPG.xmp"), xmp.New(xmp.Fields{xmp.DateTimeOriginal: "2018-07-13T20:21:39+09:00", xmp.Make: "Canon", xmp.Model: "Canon PowerShot G9 X"}))
+	// A sidecar whose name differs in case from its only image is found.
+	mustWrite(t, filepath.Join(dir, "IMG_0002.jpg"), testimg.JPEG(testimg.Simple("Apple", "iPhone 6s", "2018:07:13 15:40:00")))
+	mustWrite(t, filepath.Join(dir, "IMG_0002.JPG.XMP"), xmp.New(xmp.Fields{xmp.DateTimeOriginal: "2018-07-13T15:41:00+02:00"}))
+	res, err := Scan(context.Background(), dir, ScanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]*Photo{}
+	for _, p := range res.Photos {
+		got[filepath.Base(p.Path)] = p
+	}
+	if p := got["IMG_0001.JPG"]; p.Err != nil || filepath.Base(p.Sidecar) != "IMG_0001.JPG.xmp" || p.Original.String() != "2018-07-13 20:21:39 +09:00" {
+		t.Errorf("canon = %+v", p)
+	}
+	if p := got["IMG_0001.jpg"]; p.Err != nil || p.Sidecar != "" || filepath.Base(p.SidecarTarget) != "IMG_0001.jpg.xmp" || p.Camera != "Apple iPhone 6s" || p.Original.String() != "2018-07-13 15:33:46" {
+		t.Errorf("iphone = %+v", p)
+	}
+	if p := got["IMG_0002.jpg"]; p.Err != nil || filepath.Base(p.Sidecar) != "IMG_0002.JPG.XMP" || p.Original.String() != "2018-07-13 15:41:00 +02:00" {
+		t.Errorf("sidecar in another case = %+v", p)
 	}
 }

@@ -326,7 +326,7 @@ func clockZoneJSON(z camsync.ClockZone) *clockZoneView {
 	case camsync.ZoneLocal:
 		return &clockZoneView{Source: string(z.Source)}
 	}
-	return &clockZoneView{Zone: camsync.FormatZone(z.Zone), Source: string(z.Source)}
+	return &clockZoneView{Zone: z.String(), Source: string(z.Source)}
 }
 
 // clockZoneText renders a clock zone for tables, marking guesses.

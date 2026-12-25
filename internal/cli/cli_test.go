@@ -145,7 +145,8 @@ func TestErrorsAndHelp(t *testing.T) {
 		{[]string{"shift", "--by", "1s", dir}, `required flag(s) "camera"`},
 		{[]string{"shift", "-c", "r5", dir}, "--by or --timezone is required"},
 		{[]string{"shift", "-c", "r5", "--by", "0", dir}, "shift must not be zero"},
-		{[]string{"shift", "-c", "r5", "--by", "1s", "--timezone", "nope", dir}, "invalid UTC offset"},
+		{[]string{"shift", "-c", "r5", "--by", "1s", "--timezone", "nope", dir}, `unknown time zone "nope"`},
+		{[]string{"shift", "-c", "r5", "--by", "1s", "--timezone", "+2", dir}, "invalid UTC offset"},
 		{[]string{"shift", "-c", "nikon", "--by", "1s", dir}, "no camera matches"},
 		{[]string{"shift", "-c", "o", "--by", "1s", dir}, "ambiguous"},
 		{[]string{"list", "--sidecar-style", "weird", dir}, "unknown sidecar style"},
@@ -506,7 +507,7 @@ func TestLocalizeFlow(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"localize", "--zone", "CEST", dir}, "invalid UTC offset"},
+		{[]string{"localize", "--zone", "CEST", dir}, `unknown time zone "CEST"`},
 		{[]string{"localize", "--clock-zone", "sony", dir}, "must have the form CAMERA=ZONE"},
 		{[]string{"localize", "--clock-zone", "nikon=Z", dir}, "no camera matches"},
 		{[]string{"localize", "--zone-gap", "0", dir}, "--zone-gap must be positive"},
@@ -982,5 +983,83 @@ func TestClockWarning(t *testing.T) {
 	// Clocks that agree, or are only known roughly, raise none.
 	if code, out, _ := run(t, "geotag", "-n", geoDir(t)); code != 0 || strings.Contains(out, "warning") {
 		t.Errorf("geoDir: %d\n%s", code, out)
+	}
+}
+
+func TestZoneNames(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	write := func() string {
+		dir := t.TempDir()
+		mustWrite(t, filepath.Join(dir, "WINTER.JPG"), testimg.JPEG(testimg.Simple("SONY", "ILCE-7M3", "2024:01:10 12:00:00")))
+		mustWrite(t, filepath.Join(dir, "SUMMER.JPG"), testimg.JPEG(testimg.Simple("SONY", "ILCE-7M3", "2024:07:10 12:00:00")))
+		return dir
+	}
+	original := func(dir, name string) string {
+		data, _ := os.ReadFile(filepath.Join(dir, name+".JPG.xmp"))
+		f, _ := xmp.Read(data)
+		return f[xmp.DateTimeOriginal]
+	}
+
+	// Stamped by name, winter and summer get the offset Berlin had then.
+	dir := write()
+	code, out, errOut := run(t, "shift", "-c", "sony", "--timezone", "Europe/Berlin", dir)
+	if code != 0 || errOut != "" || !strings.Contains(out, "zone Europe/Berlin") ||
+		!strings.Contains(out, "2024-01-10 12:00:00 -> 2024-01-10 12:00:00 +01:00") || !strings.Contains(out, "2024-07-10 12:00:00 -> 2024-07-10 12:00:00 +02:00") {
+		t.Fatalf("shift: %d %q\n%s", code, errOut, out)
+	}
+	if w, s := original(dir, "WINTER"), original(dir, "SUMMER"); w != "2024-01-10T12:00:00+01:00" || s != "2024-07-10T12:00:00+02:00" {
+		t.Errorf("sidecars = %s, %s", w, s)
+	}
+	code, out, _ = run(t, "shift", "-c", "sony", "--tz", "Asia/Tokyo", "-n", "-o", "json", dir)
+	var sv struct{ Zone string }
+	if err := json.Unmarshal([]byte(out), &sv); code != 0 || err != nil || sv.Zone != "Asia/Tokyo" {
+		t.Errorf("shift json: %d %v\n%s", code, err, out)
+	}
+
+	// The local zone by name, for a camera on UTC.
+	dir = write()
+	code, out, _ = run(t, "localize", "--clock-zone", "sony=Z", "--zone", "Europe/Berlin", dir)
+	if code != 0 || !strings.Contains(out, "SONY ILCE-7M3  2      +00:00      +01:00, +02:00  2") {
+		t.Fatalf("localize --zone: %d\n%s", code, out)
+	}
+	if w, s := original(dir, "WINTER"), original(dir, "SUMMER"); w != "2024-01-10T13:00:00+01:00" || s != "2024-07-10T14:00:00+02:00" {
+		t.Errorf("localized = %s, %s", w, s)
+	}
+
+	// The clock zone by name, for a camera kept on Berlin time and taken to
+	// Japan: the same wall clock is an hour earlier in summer.
+	dir = write()
+	code, out, _ = run(t, "localize", "--clock-zone", "sony=Europe/Berlin", "--zone", "Asia/Tokyo", "-o", "json", dir)
+	var lv struct {
+		Cameras []struct {
+			ClockZone  struct{ Zone, Source string }
+			LocalZones []string
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &lv); code != 0 || err != nil {
+		t.Fatalf("%d %v\n%s", code, err, out)
+	}
+	if c := lv.Cameras[0]; c.ClockZone.Zone != "Europe/Berlin" || c.ClockZone.Source != "user" || len(c.LocalZones) != 1 || c.LocalZones[0] != "+09:00" {
+		t.Errorf("clock zone json = %+v", c)
+	}
+	if w, s := original(dir, "WINTER"), original(dir, "SUMMER"); w != "2024-01-10T20:00:00+09:00" || s != "2024-07-10T19:00:00+09:00" {
+		t.Errorf("localized from Berlin = %s, %s", w, s)
+	}
+	code, out, _ = run(t, "suggest", "--clock-zone", "sony=Europe/Berlin", dir)
+	if code != 0 || !strings.Contains(out, "Europe/Berlin") {
+		t.Errorf("suggest: %d\n%s", code, out)
+	}
+
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"shift", "-c", "sony", "--timezone", "Europe/Atlantis", dir}, `unknown time zone "Europe/Atlantis"`},
+		{[]string{"localize", "--zone", "Local", dir}, `unknown time zone "Local"`},
+		{[]string{"localize", "--clock-zone", "sony=Berlin", dir}, `unknown time zone "Berlin"`},
+	} {
+		if code, _, errOut := run(t, c.args...); code != ExitUsage || !strings.Contains(errOut, c.want) {
+			t.Errorf("%v: code %d, stderr %q", c.args, code, errOut)
+		}
 	}
 }

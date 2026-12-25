@@ -38,38 +38,82 @@ type Timeline struct {
 // stale, so the photo tells nothing about the zone.
 const GPSZoneTolerance = 2 * time.Minute
 
+// ZoneDoubt is how close on the wall clock two observations of different
+// zones must be for one of them to be wrong: nobody changes zone and
+// photographs on both sides of the change within the same hour of the day,
+// short of crossing a border westwards at just that pace.
+const ZoneDoubt = time.Hour
+
 // NewTimeline collects the observations from photos, which should come from
 // devices that follow the local zone. A photo counts when its effective
 // timestamp records a zone, or when it has a GPS time: a synced clock differs
 // from GPS time by the zone alone (see GPSZoneTolerance).
+//
+// A GPS time is not always the time of the photo: some phones record the
+// time of an old fix, or one that is a whole hour off, and the zone worked
+// out from it is wrong by as much. Such an observation is left out when the
+// observations within ZoneDoubt of its wall clock do not bear it out: when
+// at least as many of them, itself included, tell another zone as tell its
+// own. The observations further away then tell the zone of that moment.
 func NewTimeline(photos []*Photo) *Timeline {
-	t := &Timeline{}
+	var all []ZoneObservation
+	var derived []bool // worked out from a GPS time, as all[i] was
 	for _, p := range photos {
-		if o, ok := observe(p); ok {
-			t.byInstant = append(t.byInstant, o)
+		if o, fromGPS, ok := observe(p); ok {
+			all, derived = append(all, o), append(derived, fromGPS)
 		}
 	}
+	order := make([]int, len(all))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return all[a].Wall().Compare(all[b].Wall()) })
+
+	t := &Timeline{}
+	lo, hi := 0, 0 // the observations within ZoneDoubt of the one at k are order[lo:hi]
+	for _, i := range order {
+		wall := all[i].Wall()
+		for wall.Sub(all[order[lo]].Wall()) > ZoneDoubt {
+			lo++
+		}
+		for hi < len(order) && all[order[hi]].Wall().Sub(wall) <= ZoneDoubt {
+			hi++
+		}
+		if derived[i] {
+			same := 0
+			for _, j := range order[lo:hi] {
+				if all[j].Zone == all[i].Zone {
+					same++
+				}
+			}
+			if hi-lo-same >= same {
+				continue
+			}
+		}
+		t.byWall = append(t.byWall, all[i])
+	}
+	t.byInstant = slices.Clone(t.byWall)
 	slices.SortStableFunc(t.byInstant, func(a, b ZoneObservation) int { return a.Instant.Compare(b.Instant) })
-	t.byWall = slices.Clone(t.byInstant)
-	slices.SortStableFunc(t.byWall, func(a, b ZoneObservation) int { return a.Wall().Compare(b.Wall()) })
 	return t
 }
 
-func observe(p *Photo) (ZoneObservation, bool) {
+// observe returns what p tells about the local zone, and whether that was
+// worked out from its GPS time rather than recorded.
+func observe(p *Photo) (o ZoneObservation, fromGPS, ok bool) {
 	if p.Original == nil {
-		return ZoneObservation{}, false
+		return ZoneObservation{}, false, false
 	}
 	if z, ok := p.Original.ZoneOffset(); ok {
-		return ZoneObservation{Instant: p.Original.T.Add(-z), Zone: z, Photo: p}, true
+		return ZoneObservation{Instant: p.Original.T.Add(-z), Zone: z, Photo: p}, false, true
 	}
 	if p.GPSTime != nil {
 		d := p.Original.T.Sub(*p.GPSTime)
 		z := d.Round(15 * time.Minute)
 		if z.Abs() <= 14*time.Hour && (d-z).Abs() <= GPSZoneTolerance {
-			return ZoneObservation{Instant: p.Original.T.Add(-z), Zone: z, Photo: p}, true
+			return ZoneObservation{Instant: p.Original.T.Add(-z), Zone: z, Photo: p}, true, true
 		}
 	}
-	return ZoneObservation{}, false
+	return ZoneObservation{}, false, false
 }
 
 // Len returns the number of observations.

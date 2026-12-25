@@ -16,8 +16,8 @@ type LocalizeCommand struct {
 	// Camera, if set, limits the command to one camera, selected as in list.
 	// The other cameras still provide evidence.
 	Camera string
-	// Zone, if set, is the local zone used where no phone photo tells it, in
-	// any form ParseZone accepts.
+	// Zone, if set, is the local zone used where no phone photo tells it: an
+	// offset or a zone name, in any form LoadZone accepts.
 	Zone   string
 	DryRun bool
 }
@@ -31,7 +31,7 @@ func (c LocalizeCommand) check() error {
 		return err
 	}
 	if c.Zone != "" {
-		if _, err := camsync.ParseZone(c.Zone); err != nil {
+		if _, err := camsync.LoadZone(c.Zone); err != nil {
 			return err
 		}
 	}
@@ -78,8 +78,7 @@ func (h LocalizeHandler) Handle(ctx context.Context, cmd LocalizeCommand) (*Loca
 	}
 	var lopts camsync.LocalizeOptions
 	if cmd.Zone != "" {
-		z, _ := camsync.ParseZoneOffset(cmd.Zone) // validated
-		lopts.Zone = &z
+		lopts.Zone, _ = camsync.LoadZone(cmd.Zone) // validated
 	}
 	out := &LocalizeResult{DryRun: cmd.DryRun, Evidence: clocks.Timeline.Len(), ClockWarnings: clockWarnings(cameras)}
 	err = out.runCameras(ctx, cameras, cmd.DryRun,
